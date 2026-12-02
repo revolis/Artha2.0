@@ -7,6 +7,7 @@ import {
   ArrowDataTransferHorizontalIcon,
   HandshakeIcon,
   HashIcon,
+  Rocket01Icon,
   Store01Icon,
   Tag01Icon,
 } from "@hugeicons/core-free-icons"
@@ -16,9 +17,11 @@ import { NavIcon } from "@/components/layout/nav-icon"
 import { NavIconButton } from "@/components/layout/nav-icon-button"
 import { formatNativeMoney, getLoanMetrics } from "@/lib/loans"
 import { NAV_ITEMS } from "@/lib/nav-config"
+import { getOutlayMetrics } from "@/lib/outlays"
 import { useEntryData } from "@/lib/use-entry-data"
 import { useLoans } from "@/lib/use-loans"
 import { useMoney } from "@/lib/use-money"
+import { useOutlays } from "@/lib/use-outlays"
 import { cn } from "@/lib/utils"
 
 interface SearchResult {
@@ -33,6 +36,7 @@ interface SearchResult {
 const GROUP_ORDER = [
   "Pages",
   "Borrow & Lend",
+  "Outlays & ROI",
   "Entries",
   "Categories",
   "Sources",
@@ -45,6 +49,7 @@ export function NavSearch() {
   const { formatMoney, privacyMode } = useMoney()
   const { entries, sources, categoryOptions, tagOptions } = useEntryData()
   const { loans } = useLoans()
+  const { outlays } = useOutlays()
 
   const [open, setOpen] = React.useState(false)
   const [query, setQuery] = React.useState("")
@@ -170,6 +175,42 @@ export function NavSearch() {
       })
     }
 
+    for (const outlay of outlays) {
+      const haystack = [
+        outlay.title,
+        outlay.category,
+        outlay.vendor,
+        ...outlay.tags,
+        outlay.note,
+        outlay.currency,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase()
+      if (!haystack.includes(q)) continue
+
+      const metrics = getOutlayMetrics(outlay)
+      let financialLabel: string
+      if (metrics.breakEvenRemaining > 0 && outlay.status === "active") {
+        financialLabel = `${formatNativeMoney(metrics.breakEvenRemaining, outlay.currency, privacyMode)} to break even`
+      } else if (privacyMode) {
+        financialLabel = `Net ${formatNativeMoney(metrics.netProfit, outlay.currency, true)}`
+      } else {
+        const netSign = metrics.netProfit > 0 ? "+" : ""
+        const roiSign = metrics.roiPct > 0 ? "+" : ""
+        financialLabel = `Net ${netSign}${formatNativeMoney(metrics.netProfit, outlay.currency, false)} (${roiSign}${metrics.roiPct}%)`
+      }
+
+      found.push({
+        id: `outlay-${outlay.id}`,
+        group: "Outlays & ROI",
+        title: outlay.title,
+        subtitle: `${outlay.category} · ${financialLabel}${outlay.vendor ? ` · ${outlay.vendor}` : ""}`,
+        href: `/outlays?q=${encodeURIComponent(outlay.title)}`,
+        icon: Rocket01Icon,
+      })
+    }
+
     // A handful from each group, in a stable order, so nothing swamps the list.
     return GROUP_ORDER.flatMap((group) =>
       found.filter((item) => item.group === group).slice(0, 5)
@@ -178,6 +219,7 @@ export function NavSearch() {
     query,
     entries,
     loans,
+    outlays,
     sources,
     sourceById,
     categoryOptions,

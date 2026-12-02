@@ -45,6 +45,7 @@ import {
   FileDownloadIcon,
   FileVerifiedIcon,
   FilterRemoveIcon,
+  FlaskConicalIcon,
   GemIcon,
   Globe02Icon,
   HandshakeIcon,
@@ -54,10 +55,12 @@ import {
   InboxIcon,
   Infinity01Icon,
   InformationCircleIcon,
+  Invoice02Icon,
   Key01Icon,
   Layers01Icon,
   LifebuoyIcon,
   Link01Icon,
+  LinkSquare02Icon,
   Loading03Icon,
   Logout01Icon,
   Mail01Icon,
@@ -77,6 +80,8 @@ import {
   QuoteUpIcon,
   RecordIcon,
   RefreshIcon,
+  RepeatIcon,
+  Rocket01Icon,
   Search01Icon,
   SecurityCheckIcon,
   SecurityWarningIcon,
@@ -86,6 +91,7 @@ import {
   SparklesIcon,
   Store01Icon,
   Sun03Icon,
+  Tag01Icon,
   Target01Icon,
   Tick02Icon,
   Tick04Icon,
@@ -209,3 +215,9 @@ export const Phone = makeIcon(Call02Icon)
 export const Printer = makeIcon(PrinterIcon)
 export const Quote = makeIcon(QuoteUpIcon)
 export const Users = makeIcon(UserMultipleIcon)
+export const ExternalLink = makeIcon(LinkSquare02Icon)
+export const FlaskConical = makeIcon(FlaskConicalIcon)
+export const Receipt = makeIcon(Invoice02Icon)
+export const Repeat = makeIcon(RepeatIcon)
+export const Rocket = makeIcon(Rocket01Icon)
+export const Tag = makeIcon(Tag01Icon)

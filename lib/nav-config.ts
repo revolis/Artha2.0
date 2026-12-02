@@ -15,6 +15,7 @@ import {
   HelpCircleIcon,
   InformationCircleIcon,
   Mail01Icon,
+  Rocket01Icon,
   Settings02Icon,
   Target01Icon,
   UserCircleIcon,
@@ -47,6 +48,10 @@ export const NAV_SECTIONS: NavSection[] = [
       { title: "Portfolio", href: "/portfolio", icon: ChartLineData01Icon },
       { title: "Analytics", href: "/analytics", icon: Analytics01Icon },
     ],
+  },
+  {
+    title: "Side Ledger",
+    items: [{ title: "Outlays & ROI", href: "/outlays", icon: Rocket01Icon }],
   },
   {
     title: "Planning",

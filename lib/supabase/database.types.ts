@@ -426,6 +426,157 @@ export type Database = {
         Update: { notification_id?: string; read_at?: string; user_id?: string }
         Relationships: []
       }
+      outlay_attachments: {
+        Row: {
+          created_at: string
+          id: string
+          mime_type: string | null
+          name: string
+          outlay_id: string
+          size_bytes: number | null
+          storage_path: string | null
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          mime_type?: string | null
+          name: string
+          outlay_id: string
+          size_bytes?: number | null
+          storage_path?: string | null
+          user_id?: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          mime_type?: string | null
+          name?: string
+          outlay_id?: string
+          size_bytes?: number | null
+          storage_path?: string | null
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "outlay_attachments_outlay_id_fkey"
+            columns: ["outlay_id"]
+            isOneToOne: false
+            referencedRelation: "outlays"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      outlay_events: {
+        Row: {
+          amount: number
+          created_at: string
+          id: string
+          kind: string
+          label: string | null
+          note: string | null
+          occurred_at: string
+          outlay_id: string
+          user_id: string
+        }
+        Insert: {
+          amount: number
+          created_at?: string
+          id?: string
+          kind: string
+          label?: string | null
+          note?: string | null
+          occurred_at: string
+          outlay_id: string
+          user_id?: string
+        }
+        Update: {
+          amount?: number
+          created_at?: string
+          id?: string
+          kind?: string
+          label?: string | null
+          note?: string | null
+          occurred_at?: string
+          outlay_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "outlay_events_outlay_id_fkey"
+            columns: ["outlay_id"]
+            isOneToOne: false
+            referencedRelation: "outlays"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      outlays: {
+        Row: {
+          billing_cycle: string
+          category: string
+          created_at: string
+          currency: string
+          id: string
+          initial_cost: number
+          next_renewal_date: string | null
+          note: string | null
+          purchased_at: string
+          quantity: number | null
+          status: string
+          tags: string[]
+          title: string
+          unit_cost: number | null
+          unit_label: string | null
+          updated_at: string
+          user_id: string
+          vendor: string | null
+          vendor_url: string | null
+        }
+        Insert: {
+          billing_cycle?: string
+          category?: string
+          created_at?: string
+          currency?: string
+          id?: string
+          initial_cost: number
+          next_renewal_date?: string | null
+          note?: string | null
+          purchased_at: string
+          quantity?: number | null
+          status?: string
+          tags?: string[]
+          title: string
+          unit_cost?: number | null
+          unit_label?: string | null
+          updated_at?: string
+          user_id?: string
+          vendor?: string | null
+          vendor_url?: string | null
+        }
+        Update: {
+          billing_cycle?: string
+          category?: string
+          created_at?: string
+          currency?: string
+          id?: string
+          initial_cost?: number
+          next_renewal_date?: string | null
+          note?: string | null
+          purchased_at?: string
+          quantity?: number | null
+          status?: string
+          tags?: string[]
+          title?: string
+          unit_cost?: number | null
+          unit_label?: string | null
+          updated_at?: string
+          user_id?: string
+          vendor?: string | null
+          vendor_url?: string | null
+        }
+        Relationships: []
+      }
       profiles: {
         Row: {
           avatar_id: string | null

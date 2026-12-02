@@ -20,15 +20,18 @@ import {
   goalToRow,
   loanFromRow,
   loanToRow,
+  outlayFromRow,
+  outlayToRow,
   sourceFromRow,
   sourceToRow,
 } from "@/lib/data/mappers"
 import {
   removeAttachmentObjects,
   removeLoanAttachmentObjects,
+  removeOutlayAttachmentObjects,
 } from "@/lib/attachments"
 import { createClient } from "@/lib/supabase/client"
-import type { Entry, Goal, Loan, Source } from "@/lib/types"
+import type { Entry, Goal, Loan, Outlay, Source } from "@/lib/types"
 
 function fail(context: string, error: { message: string } | null) {
   if (error) throw new Error(`${context}: ${error.message}`)
@@ -185,6 +188,7 @@ export function resetAllStores() {
   sourcesStore.reset()
   goalsStore.reset()
   loansStore.reset()
+  outlaysStore.reset()
 }
 
 // -------------------------------------------------------------------- loans --
@@ -279,5 +283,100 @@ export const loansStore: RemoteStore<Loan> = createRemoteStore<Loan>({
     const stillUsed = new Set(loanPathsOf(next))
     const orphaned = loanPathsOf(prev).filter((path) => !stillUsed.has(path))
     await removeLoanAttachmentObjects(orphaned)
+  },
+})
+
+// ------------------------------------------------------------------ outlays --
+
+function outlayPathsOf(outlays: Outlay[]): string[] {
+  return outlays.flatMap((outlay) =>
+    outlay.attachments
+      .map((item) => item.path)
+      .filter((path): path is string => Boolean(path))
+  )
+}
+
+export const outlaysStore: RemoteStore<Outlay> = createRemoteStore<Outlay>({
+  async fetchAll() {
+    const supabase = createClient()
+    const { data, error } = await supabase
+      .from("outlays")
+      .select("*, outlay_events(*), outlay_attachments(*)")
+      .order("purchased_at", { ascending: false })
+      .order("created_at", { ascending: false })
+    fail("Could not load Outlays & ROI records", error)
+    return (data ?? []).map(outlayFromRow)
+  },
+
+  async persist(next, prev) {
+    const supabase = createClient()
+    const { inserted, updated, deletedIds } = diffById(next, prev)
+
+    if (deletedIds.length > 0) {
+      const { error } = await supabase
+        .from("outlays")
+        .delete()
+        .in("id", deletedIds)
+      fail("Could not delete outlay", error)
+    }
+
+    const written = [...inserted, ...updated]
+    if (written.length > 0) {
+      const { error } = await supabase
+        .from("outlays")
+        .upsert(written.map(outlayToRow))
+      fail("Could not save outlay", error)
+
+      for (const outlay of written) {
+        const { error: clearEventsErr } = await supabase
+          .from("outlay_events")
+          .delete()
+          .eq("outlay_id", outlay.id)
+        fail("Could not update outlay events", clearEventsErr)
+
+        if (outlay.events.length > 0) {
+          const { error: insertEventsErr } = await supabase
+            .from("outlay_events")
+            .insert(
+              outlay.events.map((ev) => ({
+                id: ev.id,
+                outlay_id: outlay.id,
+                kind: ev.kind,
+                occurred_at: ev.occurredAt,
+                amount: ev.amount,
+                label: ev.label?.trim() || null,
+                note: ev.note ?? null,
+              }))
+            )
+          fail("Could not save outlay events", insertEventsErr)
+        }
+
+        const { error: clearAttachErr } = await supabase
+          .from("outlay_attachments")
+          .delete()
+          .eq("outlay_id", outlay.id)
+        fail("Could not update outlay attachments", clearAttachErr)
+
+        if (outlay.attachments.length > 0) {
+          const { error: insertAttachErr } = await supabase
+            .from("outlay_attachments")
+            .insert(
+              outlay.attachments.map((att) => ({
+                id: att.id,
+                outlay_id: outlay.id,
+                name: att.name,
+                storage_path: att.path ?? null,
+                mime_type: att.mimeType ?? null,
+                size_bytes: att.sizeBytes ?? null,
+              }))
+            )
+          fail("Could not save outlay attachments", insertAttachErr)
+        }
+      }
+    }
+
+    const stillUsed = new Set(outlayPathsOf(next))
+    const orphaned = outlayPathsOf(prev).filter((path) => !stillUsed.has(path))
+    await removeOutlayAttachmentObjects(orphaned)
   },
 })

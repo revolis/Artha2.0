@@ -142,11 +142,7 @@ export type LoanTerm = "short-term" | "long-term"
 export type LoanInterestType = "none" | "simple" | "compound" | "flat"
 export type LoanInterestPeriod = "monthly" | "annual"
 export type LoanStatus =
-  | "active"
-  | "partially_paid"
-  | "settled"
-  | "forgiven"
-  | "defaulted"
+  "active" | "partially_paid" | "settled" | "forgiven" | "defaulted"
 
 export interface LoanAttachment {
   id: string
@@ -203,4 +199,48 @@ export interface Loan {
   lastRemindedOn?: string
   repayments: LoanRepayment[]
   attachments: LoanAttachment[]
+}
+
+// ------------------------------------------------------------ Outlays & ROI --
+
+export type OutlayBillingCycle = "one-time" | "monthly" | "yearly" | "custom"
+export type OutlayStatus = "active" | "paid_off" | "completed" | "written_off"
+export type OutlayEventKind = "cost" | "return"
+
+export interface OutlayEvent {
+  id: string
+  kind: OutlayEventKind
+  occurredAt: string
+  amount: number
+  label?: string
+  note?: string
+}
+
+export interface OutlayAttachment {
+  id: string
+  name: string
+  path?: string
+  mimeType?: string
+  sizeBytes?: number
+}
+
+export interface Outlay {
+  id: string
+  title: string
+  category: string
+  vendor?: string
+  vendorUrl?: string
+  currency: Currency
+  initialCost: number
+  quantity?: number
+  unitCost?: number
+  unitLabel?: string
+  billingCycle: OutlayBillingCycle
+  purchasedAt: string
+  nextRenewalDate?: string
+  status: OutlayStatus
+  tags: string[]
+  note?: string
+  events: OutlayEvent[]
+  attachments: OutlayAttachment[]
 }

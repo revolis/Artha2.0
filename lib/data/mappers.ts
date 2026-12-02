@@ -23,6 +23,12 @@ import type {
   LoanTerm,
   NotificationKey,
   NotificationPref,
+  Outlay,
+  OutlayAttachment,
+  OutlayBillingCycle,
+  OutlayEvent,
+  OutlayEventKind,
+  OutlayStatus,
   Source,
   TimeFormat,
   UserProfile,
@@ -340,5 +346,76 @@ export function loanToRow(loan: Loan) {
     monthly_reminder_day: loan.monthlyReminderDay ?? null,
     include_in_monthly_digest: loan.includeInMonthlyDigest,
     last_reminded_on: loan.lastRemindedOn ?? null,
+  }
+}
+
+type OutlayRow = Tables<"outlays"> & {
+  outlay_events?: Tables<"outlay_events">[] | null
+  outlay_attachments?: Tables<"outlay_attachments">[] | null
+}
+
+export function outlayFromRow(row: OutlayRow): Outlay {
+  const events: OutlayEvent[] = (row.outlay_events ?? [])
+    .slice()
+    .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at))
+    .map((item) => ({
+      id: item.id,
+      kind: item.kind as OutlayEventKind,
+      occurredAt: toLocalDateTime(item.occurred_at),
+      amount: Number(item.amount),
+      label: item.label ?? undefined,
+      note: item.note ?? undefined,
+    }))
+
+  const attachments: OutlayAttachment[] = (row.outlay_attachments ?? []).map(
+    (item) => ({
+      id: item.id,
+      name: item.name,
+      path: item.storage_path ?? undefined,
+      mimeType: item.mime_type ?? undefined,
+      sizeBytes: item.size_bytes ?? undefined,
+    })
+  )
+
+  return {
+    id: row.id,
+    title: row.title,
+    category: row.category,
+    vendor: row.vendor ?? undefined,
+    vendorUrl: row.vendor_url ?? undefined,
+    currency: row.currency as Currency,
+    initialCost: Number(row.initial_cost),
+    quantity: row.quantity != null ? Number(row.quantity) : undefined,
+    unitCost: row.unit_cost != null ? Number(row.unit_cost) : undefined,
+    unitLabel: row.unit_label ?? undefined,
+    billingCycle: row.billing_cycle as OutlayBillingCycle,
+    purchasedAt: row.purchased_at,
+    nextRenewalDate: row.next_renewal_date ?? undefined,
+    status: row.status as OutlayStatus,
+    tags: row.tags ?? [],
+    note: row.note ?? undefined,
+    events,
+    attachments,
+  }
+}
+
+export function outlayToRow(outlay: Outlay) {
+  return {
+    id: outlay.id,
+    title: outlay.title.trim(),
+    category: outlay.category.trim() || "Side Experiments",
+    vendor: outlay.vendor?.trim() || null,
+    vendor_url: outlay.vendorUrl?.trim() || null,
+    currency: outlay.currency,
+    initial_cost: outlay.initialCost,
+    quantity: outlay.quantity ?? null,
+    unit_cost: outlay.unitCost ?? null,
+    unit_label: outlay.unitLabel?.trim() || null,
+    billing_cycle: outlay.billingCycle,
+    purchased_at: outlay.purchasedAt,
+    next_renewal_date: outlay.nextRenewalDate || null,
+    status: outlay.status,
+    tags: outlay.tags,
+    note: outlay.note ?? null,
   }
 }
