@@ -18,12 +18,17 @@ import {
   entryToRow,
   goalFromRow,
   goalToRow,
+  loanFromRow,
+  loanToRow,
   sourceFromRow,
   sourceToRow,
 } from "@/lib/data/mappers"
-import { removeAttachmentObjects } from "@/lib/attachments"
+import {
+  removeAttachmentObjects,
+  removeLoanAttachmentObjects,
+} from "@/lib/attachments"
 import { createClient } from "@/lib/supabase/client"
-import type { Entry, Goal, Source } from "@/lib/types"
+import type { Entry, Goal, Loan, Source } from "@/lib/types"
 
 function fail(context: string, error: { message: string } | null) {
   if (error) throw new Error(`${context}: ${error.message}`)
@@ -179,4 +184,100 @@ export function resetAllStores() {
   entriesStore.reset()
   sourcesStore.reset()
   goalsStore.reset()
+  loansStore.reset()
 }
+
+// -------------------------------------------------------------------- loans --
+
+function loanPathsOf(loans: Loan[]): string[] {
+  return loans.flatMap((loan) =>
+    loan.attachments
+      .map((item) => item.path)
+      .filter((path): path is string => Boolean(path))
+  )
+}
+
+export const loansStore: RemoteStore<Loan> = createRemoteStore<Loan>({
+  async fetchAll() {
+    const supabase = createClient()
+    const { data, error } = await supabase
+      .from("loans")
+      .select("*, loan_repayments(*), loan_attachments(*)")
+      .order("start_date", { ascending: false })
+    fail("Could not load Borrow & Lend records", error)
+    return (data ?? []).map(loanFromRow)
+  },
+
+  async persist(next, prev) {
+    const supabase = createClient()
+    const { inserted, updated, deletedIds } = diffById(next, prev)
+
+    if (deletedIds.length > 0) {
+      const { error } = await supabase
+        .from("loans")
+        .delete()
+        .in("id", deletedIds)
+      fail("Could not delete agreement", error)
+    }
+
+    const written = [...inserted, ...updated]
+    if (written.length > 0) {
+      const { error } = await supabase
+        .from("loans")
+        .upsert(written.map(loanToRow))
+      fail("Could not save agreement", error)
+
+      for (const loan of written) {
+        const { error: clearRepaymentsErr } = await supabase
+          .from("loan_repayments")
+          .delete()
+          .eq("loan_id", loan.id)
+        fail("Could not update repayments", clearRepaymentsErr)
+
+        if (loan.repayments.length > 0) {
+          const { error: insertRepaymentsErr } = await supabase
+            .from("loan_repayments")
+            .insert(
+              loan.repayments.map((rep) => ({
+                id: rep.id,
+                loan_id: loan.id,
+                occurred_at: rep.occurredAt,
+                amount: rep.amount,
+                principal_part: rep.principalPart,
+                interest_part: rep.interestPart,
+                payment_method: rep.paymentMethod ?? null,
+                note: rep.note ?? null,
+              }))
+            )
+          fail("Could not save repayments", insertRepaymentsErr)
+        }
+
+        const { error: clearAttachErr } = await supabase
+          .from("loan_attachments")
+          .delete()
+          .eq("loan_id", loan.id)
+        fail("Could not update loan attachments", clearAttachErr)
+
+        if (loan.attachments.length > 0) {
+          const { error: insertAttachErr } = await supabase
+            .from("loan_attachments")
+            .insert(
+              loan.attachments.map((att) => ({
+                id: att.id,
+                loan_id: loan.id,
+                name: att.name,
+                storage_path: att.path ?? null,
+                mime_type: att.mimeType ?? null,
+                size_bytes: att.sizeBytes ?? null,
+              }))
+            )
+          fail("Could not save loan attachments", insertAttachErr)
+        }
+      }
+    }
+
+    const stillUsed = new Set(loanPathsOf(next))
+    const orphaned = loanPathsOf(prev).filter((path) => !stillUsed.has(path))
+    await removeLoanAttachmentObjects(orphaned)
+  },
+})

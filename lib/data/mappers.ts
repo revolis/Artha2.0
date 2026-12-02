@@ -13,6 +13,14 @@ import type {
   EntryAttachment,
   EntryType,
   Goal,
+  Loan,
+  LoanAttachment,
+  LoanDirection,
+  LoanInterestPeriod,
+  LoanInterestType,
+  LoanRepayment,
+  LoanStatus,
+  LoanTerm,
   NotificationKey,
   NotificationPref,
   Source,
@@ -139,6 +147,7 @@ const NOTIFICATION_KEYS: NotificationKey[] = [
   "largeEntries",
   "rateSync",
   "productNews",
+  "loanReminders",
 ]
 
 export function settingsFromRow(
@@ -233,5 +242,103 @@ export function profileToRow(profile: UserProfile) {
     location: profile.location ?? null,
     timezone: profile.timezone ?? null,
     website: profile.website ?? null,
+  }
+}
+
+type LoanRow = Tables<"loans"> & {
+  loan_repayments?: Tables<"loan_repayments">[] | null
+  loan_attachments?: Tables<"loan_attachments">[] | null
+}
+
+export function loanFromRow(row: LoanRow): Loan {
+  const repayments: LoanRepayment[] = (row.loan_repayments ?? [])
+    .slice()
+    .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at))
+    .map((item) => ({
+      id: item.id,
+      occurredAt: toLocalDateTime(item.occurred_at),
+      amount: Number(item.amount),
+      principalPart: Number(item.principal_part),
+      interestPart: Number(item.interest_part),
+      paymentMethod: item.payment_method ?? undefined,
+      note: item.note ?? undefined,
+    }))
+
+  const attachments: LoanAttachment[] = (row.loan_attachments ?? []).map(
+    (item) => ({
+      id: item.id,
+      name: item.name,
+      path: item.storage_path ?? undefined,
+      mimeType: item.mime_type ?? undefined,
+      sizeBytes: item.size_bytes ?? undefined,
+    })
+  )
+
+  return {
+    id: row.id,
+    direction: row.direction as LoanDirection,
+    counterpartyName: row.counterparty_name,
+    counterpartyContact: row.counterparty_contact ?? undefined,
+    counterpartyRelation: row.counterparty_relation ?? undefined,
+    term: row.term as LoanTerm,
+    purpose: row.purpose ?? undefined,
+    paymentMethod: row.payment_method ?? undefined,
+    currency: row.currency as Currency,
+    principal: Number(row.principal),
+    interestType: row.interest_type as LoanInterestType,
+    interestRate: Number(row.interest_rate),
+    interestPeriod: row.interest_period as LoanInterestPeriod,
+    flatInterestAmount: Number(row.flat_interest_amount),
+    startDate: row.start_date,
+    dueDate: row.due_date ?? undefined,
+    settledAt: row.settled_at ?? undefined,
+    status: row.status as LoanStatus,
+    agreementText: row.agreement_text ?? undefined,
+    agreementDate: row.agreement_date ?? undefined,
+    witnessName: row.witness_name ?? undefined,
+    collateralNote: row.collateral_note ?? undefined,
+    note: row.note ?? undefined,
+    reminderEnabled: row.reminder_enabled,
+    reminderDaysBefore: row.reminder_days_before,
+    reminderDate: row.reminder_date ?? undefined,
+    monthlyReminderDay: row.monthly_reminder_day ?? undefined,
+    includeInMonthlyDigest: row.include_in_monthly_digest,
+    lastRemindedOn: row.last_reminded_on ?? undefined,
+    repayments,
+    attachments,
+  }
+}
+
+export function loanToRow(loan: Loan) {
+  return {
+    id: loan.id,
+    direction: loan.direction,
+    counterparty_name: loan.counterpartyName.trim(),
+    counterparty_contact: loan.counterpartyContact ?? null,
+    counterparty_relation: loan.counterpartyRelation ?? null,
+    term: loan.term,
+    purpose: loan.purpose ?? null,
+    payment_method: loan.paymentMethod ?? null,
+    currency: loan.currency,
+    principal: loan.principal,
+    interest_type: loan.interestType,
+    interest_rate: loan.interestRate,
+    interest_period: loan.interestPeriod,
+    flat_interest_amount: loan.flatInterestAmount,
+    start_date: loan.startDate,
+    due_date: loan.dueDate ?? null,
+    settled_at: loan.settledAt ?? null,
+    status: loan.status,
+    agreement_text: loan.agreementText ?? null,
+    agreement_date: loan.agreementDate ?? null,
+    witness_name: loan.witnessName ?? null,
+    collateral_note: loan.collateralNote ?? null,
+    note: loan.note ?? null,
+    reminder_enabled: loan.reminderEnabled,
+    reminder_days_before: loan.reminderDaysBefore,
+    reminder_date: loan.reminderDate ?? null,
+    monthly_reminder_day: loan.monthlyReminderDay ?? null,
+    include_in_monthly_digest: loan.includeInMonthlyDigest,
+    last_reminded_on: loan.lastRemindedOn ?? null,
   }
 }

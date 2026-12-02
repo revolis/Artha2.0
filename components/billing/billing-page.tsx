@@ -24,12 +24,14 @@ import { Separator } from "@/components/ui/separator"
 import { SITE } from "@/lib/site"
 import { useEntryData } from "@/lib/use-entry-data"
 import { useGoals } from "@/lib/use-goals"
+import { useLoans } from "@/lib/use-loans"
 import { useProfile } from "@/lib/use-profile"
 
 const INCLUDED = [
   "Unlimited entries, every year",
   "All your income/expenses in one place",
   "Fiat/P2P tracking with rates",
+  "Borrow & Lend agreements with email alerts",
   "Portfolio, analytics and heatmap",
   "Goals with pacing and milestones",
   "PDF, CSV and JSON exports",
@@ -51,6 +53,7 @@ export function BillingPage() {
   const { profile } = useProfile()
   const { entries, sources } = useEntryData()
   const { goals } = useGoals()
+  const { loans } = useLoans()
 
   const period = new Intl.DateTimeFormat("en-US", {
     month: "long",
@@ -72,6 +75,11 @@ export function BillingPage() {
     {
       label: "Goals in progress",
       detail: `${goals.length} targets`,
+      amount: 0,
+    },
+    {
+      label: "Borrow & Lend agreements",
+      detail: `${loans.length} records`,
       amount: 0,
     },
     { label: "Reports exported", detail: "Unlimited", amount: 0 },

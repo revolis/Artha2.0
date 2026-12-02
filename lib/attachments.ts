@@ -8,10 +8,18 @@
 // fetched only when a picture is actually on screen.
 
 import { resizeToJpeg } from "@/lib/images"
-import { removeObjects, signedUrl, uploadObject } from "@/lib/storage"
-import type { EntryAttachment } from "@/lib/types"
+import { newId } from "@/lib/id"
+import {
+  removeObjects,
+  signedUrl,
+  uploadBinaryObject,
+  uploadObject,
+} from "@/lib/storage"
+import type { EntryAttachment, LoanAttachment } from "@/lib/types"
 
 const BUCKET = "entry-attachments"
+const LOAN_BUCKET = "loan-attachments"
+const MAX_LOAN_FILE_BYTES = 10 * 1024 * 1024
 
 /**
  * Attachments used to be plain file names, and later gained an inline image.
@@ -67,4 +75,62 @@ export function removeAttachmentObjects(paths: string[]): Promise<void> {
 /** A displayable URL for a stored attachment, or null if it cannot be read. */
 export function attachmentUrl(path: string): Promise<string | null> {
   return signedUrl(BUCKET, path)
+}
+
+/**
+ * Uploads an image (compressed to JPEG) or document (PDF, etc. up to 10 MiB)
+ * to the private loan-attachments bucket.
+ */
+export async function uploadLoanAttachment(file: File): Promise<LoanAttachment> {
+  if (file.size > MAX_LOAN_FILE_BYTES) {
+    throw new Error(`${file.name} exceeds the 10 MB limit.`)
+  }
+
+  const isImage = file.type.startsWith("image/")
+  try {
+    if (isImage) {
+      const blob = await resizeToJpeg(file, {
+        mode: "fit",
+        maxEdge: 1400,
+        quality: 0.85,
+      })
+      const path = await uploadBinaryObject(
+        LOAN_BUCKET,
+        blob,
+        "jpg",
+        "image/jpeg"
+      )
+      return {
+        id: newId(),
+        name: file.name,
+        path,
+        mimeType: "image/jpeg",
+        sizeBytes: blob.size,
+      }
+    }
+
+    const ext = file.name.includes(".")
+      ? file.name.split(".").pop() || "bin"
+      : "pdf"
+    const contentType = file.type || "application/octet-stream"
+    const path = await uploadBinaryObject(LOAN_BUCKET, file, ext, contentType)
+    return {
+      id: newId(),
+      name: file.name,
+      path,
+      mimeType: contentType,
+      sizeBytes: file.size,
+    }
+  } catch (cause) {
+    const reason = cause instanceof Error ? cause.message : "upload failed"
+    throw new Error(`Could not upload ${file.name}: ${reason}`)
+  }
+}
+
+export function removeLoanAttachmentObjects(paths: string[]): Promise<void> {
+  return removeObjects(LOAN_BUCKET, paths)
+}
+
+export function loanAttachmentUrl(path: string): Promise<string | null> {
+  return signedUrl(LOAN_BUCKET, path)
 }

@@ -170,7 +170,15 @@ export const NOTIFICATION_ITEMS: {
   {
     key: "monthlyReport",
     title: "Monthly report",
-    description: "Your full month in review, on the 1st.",
+    description:
+      "Your full month in review plus open Borrow & Lend balances, on the 1st.",
+    emailable: true,
+  },
+  {
+    key: "loanReminders",
+    title: "Borrow & lend reminders",
+    description:
+      "Specific-day, monthly check-in, due-date, and overdue alerts for open loans.",
     emailable: true,
   },
   {

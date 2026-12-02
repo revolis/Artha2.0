@@ -90,15 +90,29 @@ export async function uploadObject(
   bucket: string,
   blob: Blob
 ): Promise<string> {
+  return uploadBinaryObject(bucket, blob, "jpg", "image/jpeg")
+}
+
+/**
+ * Uploads any binary object (image, PDF, or document) under the signed-in
+ * user's folder with a random filename.
+ */
+export async function uploadBinaryObject(
+  bucket: string,
+  blob: Blob,
+  extension: string,
+  contentType: string
+): Promise<string> {
   const supabase = createClient()
   const { data: auth } = await supabase.auth.getUser()
   const userId = auth.user?.id
-  if (!userId) throw new Error("Sign in before uploading images.")
+  if (!userId) throw new Error("Sign in before uploading files.")
 
-  const path = `${userId}/${crypto.randomUUID()}.jpg`
+  const cleanExt = extension.replace(/[^a-z0-9]/gi, "").toLowerCase() || "bin"
+  const path = `${userId}/${crypto.randomUUID()}.${cleanExt}`
   const { error } = await supabase.storage
     .from(bucket)
-    .upload(path, blob, { contentType: "image/jpeg" })
+    .upload(path, blob, { contentType })
   if (error) throw new Error(error.message)
 
   return path

@@ -39,6 +39,7 @@ export const mockSettings: AppSettings = {
     largeEntries: { inApp: true, email: false },
     rateSync: { inApp: false, email: false },
     productNews: { inApp: false, email: false },
+    loanReminders: { inApp: true, email: true },
   },
   privacyMode: false,
   loginMethod: "google",

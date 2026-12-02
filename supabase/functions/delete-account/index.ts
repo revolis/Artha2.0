@@ -13,7 +13,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts"
 import { createClient } from "jsr:@supabase/supabase-js@2"
 
-const BUCKETS = ["entry-attachments", "avatars"]
+const BUCKETS = ["entry-attachments", "loan-attachments", "avatars"]
 
 /**
  * The account the landing page signs visitors into.

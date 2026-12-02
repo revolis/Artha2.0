@@ -13,6 +13,7 @@ export type NotificationKey =
   | "largeEntries"
   | "rateSync"
   | "productNews"
+  | "loanReminders"
 
 export interface NotificationPref {
   inApp: boolean
@@ -132,4 +133,74 @@ export interface Goal {
   completedAt?: string // ISO date the goal was reached, if it has been
   showOnDashboard?: boolean // pinned to the dashboard's goals section
   color?: string
+}
+
+// ------------------------------------------------------------ Borrow & Lend --
+
+export type LoanDirection = "lent" | "borrowed"
+export type LoanTerm = "short-term" | "long-term"
+export type LoanInterestType = "none" | "simple" | "compound" | "flat"
+export type LoanInterestPeriod = "monthly" | "annual"
+export type LoanStatus =
+  | "active"
+  | "partially_paid"
+  | "settled"
+  | "forgiven"
+  | "defaulted"
+
+export interface LoanAttachment {
+  id: string
+  name: string
+  path?: string
+  mimeType?: string
+  sizeBytes?: number
+}
+
+export interface LoanRepayment {
+  id: string
+  occurredAt: string // "YYYY-MM-DDTHH:MM"
+  amount: number // in the loan's native currency
+  principalPart: number
+  interestPart: number
+  paymentMethod?: string
+  note?: string
+}
+
+export interface Loan {
+  id: string
+  direction: LoanDirection
+  counterpartyName: string
+  counterpartyContact?: string
+  counterpartyRelation?: string
+  term: LoanTerm
+  purpose?: string
+  paymentMethod?: string
+  currency: Currency
+  principal: number
+  interestType: LoanInterestType
+  interestRate: number
+  interestPeriod: LoanInterestPeriod
+  flatInterestAmount: number
+  startDate: string // ISO date "YYYY-MM-DD"
+  dueDate?: string // ISO date "YYYY-MM-DD"
+  settledAt?: string // ISO date "YYYY-MM-DD"
+  status: LoanStatus
+  /** Exact verbatim words agreed upon between parties. */
+  agreementText?: string
+  agreementDate?: string
+  witnessName?: string
+  collateralNote?: string
+  note?: string
+  // Email & in-app alert schedule
+  reminderEnabled: boolean
+  reminderDaysBefore: number
+  /** Specific calendar date ("YYYY-MM-DD") to trigger a reminder alert. */
+  reminderDate?: string
+  /** Recurring day of every month (1–28) to trigger a reminder alert. */
+  monthlyReminderDay?: number
+  /** Include this agreement in the monthly Artha statement email. */
+  includeInMonthlyDigest: boolean
+  lastRemindedOn?: string
+  repayments: LoanRepayment[]
+  attachments: LoanAttachment[]
 }

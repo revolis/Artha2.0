@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation"
 import { Search, X } from "@/components/icons"
 import {
   ArrowDataTransferHorizontalIcon,
+  HandshakeIcon,
   HashIcon,
   Store01Icon,
   Tag01Icon,
@@ -13,8 +14,10 @@ import type { IconSvgElement } from "@hugeicons/react"
 
 import { NavIcon } from "@/components/layout/nav-icon"
 import { NavIconButton } from "@/components/layout/nav-icon-button"
+import { formatNativeMoney, getLoanMetrics } from "@/lib/loans"
 import { NAV_ITEMS } from "@/lib/nav-config"
 import { useEntryData } from "@/lib/use-entry-data"
+import { useLoans } from "@/lib/use-loans"
 import { useMoney } from "@/lib/use-money"
 import { cn } from "@/lib/utils"
 
@@ -27,13 +30,21 @@ interface SearchResult {
   icon: IconSvgElement
 }
 
-const GROUP_ORDER = ["Pages", "Entries", "Categories", "Sources", "Tags"]
+const GROUP_ORDER = [
+  "Pages",
+  "Borrow & Lend",
+  "Entries",
+  "Categories",
+  "Sources",
+  "Tags",
+]
 
 /** Search that lives in the header and opens out over the breadcrumb. */
 export function NavSearch() {
   const router = useRouter()
-  const { formatMoney } = useMoney()
+  const { formatMoney, privacyMode } = useMoney()
   const { entries, sources, categoryOptions, tagOptions } = useEntryData()
+  const { loans } = useLoans()
 
   const [open, setOpen] = React.useState(false)
   const [query, setQuery] = React.useState("")
@@ -134,6 +145,31 @@ export function NavSearch() {
       })
     }
 
+    for (const loan of loans) {
+      const haystack = [
+        loan.counterpartyName,
+        loan.counterpartyContact,
+        loan.purpose,
+        loan.agreementText,
+        loan.direction,
+        loan.currency,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase()
+      if (!haystack.includes(q)) continue
+
+      const metrics = getLoanMetrics(loan)
+      found.push({
+        id: `loan-${loan.id}`,
+        group: "Borrow & Lend",
+        title: loan.counterpartyName,
+        subtitle: `${loan.direction === "lent" ? "Lent" : "Borrowed"} · ${formatNativeMoney(metrics.remainingBalance, loan.currency, privacyMode)}${loan.purpose ? ` · ${loan.purpose}` : ""}`,
+        href: `/lending?q=${encodeURIComponent(loan.counterpartyName)}`,
+        icon: HandshakeIcon,
+      })
+    }
+
     // A handful from each group, in a stable order, so nothing swamps the list.
     return GROUP_ORDER.flatMap((group) =>
       found.filter((item) => item.group === group).slice(0, 5)
@@ -141,11 +177,13 @@ export function NavSearch() {
   }, [
     query,
     entries,
+    loans,
     sources,
     sourceById,
     categoryOptions,
     tagOptions,
     formatMoney,
+    privacyMode,
   ])
 
   const close = React.useCallback(() => {

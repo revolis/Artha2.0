@@ -10,6 +10,7 @@ import { HugeiconsIcon } from "@hugeicons/react"
 import type { IconSvgElement } from "@hugeicons/react"
 import {
   Activity01Icon,
+  AlarmClockIcon,
   Alert02Icon,
   ArrowDataTransferVerticalIcon,
   ArrowDown01Icon,
@@ -24,12 +25,14 @@ import {
   CalculatorIcon,
   Calendar01Icon,
   Calendar03Icon,
+  Call02Icon,
   Cancel01Icon,
   CheckListIcon,
   CheckmarkBadge01Icon,
   CheckmarkCircle02Icon,
   CircleIcon,
   Clock01Icon,
+  Coins01Icon,
   ComputerIcon,
   Copy01Icon,
   DashboardSquare01Icon,
@@ -40,9 +43,11 @@ import {
   FavouriteIcon,
   File01Icon,
   FileDownloadIcon,
+  FileVerifiedIcon,
   FilterRemoveIcon,
   GemIcon,
   Globe02Icon,
+  HandshakeIcon,
   Home01Icon,
   Idea01Icon,
   ImageAdd01Icon,
@@ -64,8 +69,12 @@ import {
   Notification01Icon,
   NotificationOff01Icon,
   PaintBoardIcon,
+  Pdf01Icon,
   PencilEdit01Icon,
+  PercentCircleIcon,
   PlusSignIcon,
+  PrinterIcon,
+  QuoteUpIcon,
   RecordIcon,
   RefreshIcon,
   Search01Icon,
@@ -84,6 +93,7 @@ import {
   TradeUpIcon,
   UnfoldMoreIcon,
   Upload01Icon,
+  UserMultipleIcon,
   ViewIcon,
   ViewOffIcon,
   Wallet01Icon,
@@ -189,3 +199,13 @@ export const Wallet = makeIcon(Wallet01Icon)
 export const X = makeIcon(Cancel01Icon)
 export const Loader = makeIcon(Loading03Icon)
 export const Loader2 = makeIcon(Loading03Icon)
+export const AlarmClock = makeIcon(AlarmClockIcon)
+export const Coins = makeIcon(Coins01Icon)
+export const FileCheck = makeIcon(FileVerifiedIcon)
+export const FilePdf = makeIcon(Pdf01Icon)
+export const Handshake = makeIcon(HandshakeIcon)
+export const Percent = makeIcon(PercentCircleIcon)
+export const Phone = makeIcon(Call02Icon)
+export const Printer = makeIcon(PrinterIcon)
+export const Quote = makeIcon(QuoteUpIcon)
+export const Users = makeIcon(UserMultipleIcon)

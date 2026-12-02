@@ -191,6 +191,199 @@ export type Database = {
         }
         Relationships: []
       }
+      loan_attachments: {
+        Row: {
+          created_at: string
+          id: string
+          loan_id: string
+          mime_type: string | null
+          name: string
+          size_bytes: number | null
+          storage_path: string | null
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          loan_id: string
+          mime_type?: string | null
+          name: string
+          size_bytes?: number | null
+          storage_path?: string | null
+          user_id?: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          loan_id?: string
+          mime_type?: string | null
+          name?: string
+          size_bytes?: number | null
+          storage_path?: string | null
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "loan_attachments_loan_id_fkey"
+            columns: ["loan_id"]
+            isOneToOne: false
+            referencedRelation: "loans"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      loan_repayments: {
+        Row: {
+          amount: number
+          created_at: string
+          id: string
+          interest_part: number
+          loan_id: string
+          note: string | null
+          occurred_at: string
+          payment_method: string | null
+          principal_part: number
+          user_id: string
+        }
+        Insert: {
+          amount: number
+          created_at?: string
+          id?: string
+          interest_part?: number
+          loan_id: string
+          note?: string | null
+          occurred_at: string
+          payment_method?: string | null
+          principal_part?: number
+          user_id?: string
+        }
+        Update: {
+          amount?: number
+          created_at?: string
+          id?: string
+          interest_part?: number
+          loan_id?: string
+          note?: string | null
+          occurred_at?: string
+          payment_method?: string | null
+          principal_part?: number
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "loan_repayments_loan_id_fkey"
+            columns: ["loan_id"]
+            isOneToOne: false
+            referencedRelation: "loans"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      loans: {
+        Row: {
+          agreement_date: string | null
+          agreement_text: string | null
+          collateral_note: string | null
+          counterparty_contact: string | null
+          counterparty_name: string
+          counterparty_relation: string | null
+          created_at: string
+          currency: string
+          direction: string
+          due_date: string | null
+          flat_interest_amount: number
+          id: string
+          include_in_monthly_digest: boolean
+          interest_period: string
+          interest_rate: number
+          interest_type: string
+          last_reminded_on: string | null
+          monthly_reminder_day: number | null
+          note: string | null
+          payment_method: string | null
+          principal: number
+          purpose: string | null
+          reminder_date: string | null
+          reminder_days_before: number
+          reminder_enabled: boolean
+          settled_at: string | null
+          start_date: string
+          status: string
+          term: string
+          updated_at: string
+          user_id: string
+          witness_name: string | null
+        }
+        Insert: {
+          agreement_date?: string | null
+          agreement_text?: string | null
+          collateral_note?: string | null
+          counterparty_contact?: string | null
+          counterparty_name: string
+          counterparty_relation?: string | null
+          created_at?: string
+          currency?: string
+          direction: string
+          due_date?: string | null
+          flat_interest_amount?: number
+          id?: string
+          include_in_monthly_digest?: boolean
+          interest_period?: string
+          interest_rate?: number
+          interest_type?: string
+          last_reminded_on?: string | null
+          monthly_reminder_day?: number | null
+          note?: string | null
+          payment_method?: string | null
+          principal: number
+          purpose?: string | null
+          reminder_date?: string | null
+          reminder_days_before?: number
+          reminder_enabled?: boolean
+          settled_at?: string | null
+          start_date: string
+          status?: string
+          term?: string
+          updated_at?: string
+          user_id?: string
+          witness_name?: string | null
+        }
+        Update: {
+          agreement_date?: string | null
+          agreement_text?: string | null
+          collateral_note?: string | null
+          counterparty_contact?: string | null
+          counterparty_name?: string
+          counterparty_relation?: string | null
+          created_at?: string
+          currency?: string
+          direction?: string
+          due_date?: string | null
+          flat_interest_amount?: number
+          id?: string
+          include_in_monthly_digest?: boolean
+          interest_period?: string
+          interest_rate?: number
+          interest_type?: string
+          last_reminded_on?: string | null
+          monthly_reminder_day?: number | null
+          note?: string | null
+          payment_method?: string | null
+          principal?: number
+          purpose?: string | null
+          reminder_date?: string | null
+          reminder_days_before?: number
+          reminder_enabled?: boolean
+          settled_at?: string | null
+          start_date?: string
+          status?: string
+          term?: string
+          updated_at?: string
+          user_id?: string
+          witness_name?: string | null
+        }
+        Relationships: []
+      }
       messages: {
         Row: {
           body: string
@@ -381,9 +574,24 @@ export type Database = {
         Args: { kind: string }
         Returns: undefined
       }
+      loan_reminder_digest: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          display_name: string
+          email: string
+          items: Json
+          loan_ids: string[]
+          user_id: string
+        }[]
+      }
+      mark_loans_reminded: {
+        Args: { target_ids: string[] }
+        Returns: undefined
+      }
       notification_digest: {
         Args: { kind: string }
         Returns: {
+          detail: Json
           display_name: string
           email: string
           entry_count: number

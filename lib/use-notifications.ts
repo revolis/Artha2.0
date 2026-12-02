@@ -13,6 +13,7 @@
 
 import * as React from "react"
 
+import { formatNativeMoney, getLoanMetrics } from "@/lib/loans"
 import { getNetAmount } from "@/lib/mock-data"
 import { createClient } from "@/lib/supabase/client"
 import type {
@@ -20,12 +21,19 @@ import type {
   Currency,
   Entry,
   Goal,
+  Loan,
   NotificationKey,
 } from "@/lib/types"
 import { useMoney } from "@/lib/use-money"
 
 export type NotificationKind =
-  "goal" | "entry" | "report" | "rate" | "summary" | "news"
+  | "goal"
+  | "entry"
+  | "report"
+  | "rate"
+  | "summary"
+  | "news"
+  | "loan"
 
 export interface AppNotification {
   id: string
@@ -116,6 +124,7 @@ const KIND_PREFS: Record<NotificationKind, NotificationKey> = {
   rate: "rateSync",
   summary: "weeklySummary",
   news: "productNews",
+  loan: "loanReminders",
 }
 
 /** What's new in Artha. Fixed dates so the list doesn't shuffle about. */
@@ -155,7 +164,8 @@ function buildNotifications(
   now: Date,
   // Passed in rather than imported: amounts are formatted for the reader, and
   // that depends on settings this module has no business reaching for.
-  formatMoney: (amount: number, from?: Currency) => string
+  formatMoney: (amount: number, from?: Currency) => string,
+  loans: Loan[] = []
 ): AppNotification[] {
   const items: AppNotification[] = []
   const today = isoDay(now)
@@ -258,6 +268,76 @@ function buildNotifications(
     href: "/settings",
   })
 
+  // ---- Borrow & Lend alerts ----------------------------------------------
+  const dayOfMonth = now.getDate()
+  for (const loan of loans) {
+    if (!loan.reminderEnabled) continue
+    const metrics = getLoanMetrics(loan, today)
+    if (!metrics.isOpen) continue
+
+    const bal = formatNativeMoney(
+      metrics.remainingBalance,
+      loan.currency,
+      settings.privacyMode
+    )
+    const dirPhrase =
+      loan.direction === "lent"
+        ? `${loan.counterpartyName} owes you ${bal}`
+        : `You owe ${loan.counterpartyName} ${bal}`
+
+    if (metrics.isOverdue && loan.dueDate) {
+      items.push({
+        id: `loan-overdue-${loan.id}-${loan.dueDate}`,
+        kind: "loan",
+        title: "Overdue agreement",
+        body: `${dirPhrase} — due ${loan.dueDate}.`,
+        datetime: today,
+        href: `/lending?q=${encodeURIComponent(loan.counterpartyName)}`,
+      })
+    } else if (metrics.isDueToday && loan.dueDate) {
+      items.push({
+        id: `loan-due-${loan.id}-${loan.dueDate}`,
+        kind: "loan",
+        title: "Agreement due today",
+        body: `${dirPhrase} today.`,
+        datetime: today,
+        href: `/lending?q=${encodeURIComponent(loan.counterpartyName)}`,
+      })
+    } else if (loan.reminderDate === today) {
+      items.push({
+        id: `loan-date-${loan.id}-${today}`,
+        kind: "loan",
+        title: "Scheduled loan reminder",
+        body: `${dirPhrase}.`,
+        datetime: today,
+        href: `/lending?q=${encodeURIComponent(loan.counterpartyName)}`,
+      })
+    } else if (loan.monthlyReminderDay === dayOfMonth) {
+      items.push({
+        id: `loan-monthly-${loan.id}-${today.slice(0, 7)}`,
+        kind: "loan",
+        title: "Monthly loan check-in",
+        body: `${dirPhrase}.`,
+        datetime: today,
+        href: `/lending?q=${encodeURIComponent(loan.counterpartyName)}`,
+      })
+    } else if (
+      metrics.daysUntilDue !== null &&
+      metrics.daysUntilDue > 0 &&
+      loan.reminderDaysBefore > 0 &&
+      metrics.daysUntilDue <= loan.reminderDaysBefore
+    ) {
+      items.push({
+        id: `loan-soon-${loan.id}-${loan.dueDate}`,
+        kind: "loan",
+        title: `Due in ${metrics.daysUntilDue} ${metrics.daysUntilDue === 1 ? "day" : "days"}`,
+        body: `${dirPhrase}.`,
+        datetime: today,
+        href: `/lending?q=${encodeURIComponent(loan.counterpartyName)}`,
+      })
+    }
+  }
+
   // ---- Product news ------------------------------------------------------
   for (const news of PRODUCT_NEWS) {
     items.push({
@@ -309,7 +389,8 @@ export function useNotifications(
   entries: Entry[],
   settings: AppSettings,
   rateUpdatedAt: string,
-  rateIsLive: boolean
+  rateIsLive: boolean,
+  loans: Loan[] = []
 ) {
   const read = React.useSyncExternalStore(
     subscribe,
@@ -326,9 +407,10 @@ export function useNotifications(
         settings,
         { updatedAt: rateUpdatedAt, isLive: rateIsLive },
         new Date(),
-        formatMoney
+        formatMoney,
+        loans
       ),
-    [goals, entries, settings, rateUpdatedAt, rateIsLive, formatMoney]
+    [goals, entries, settings, rateUpdatedAt, rateIsLive, formatMoney, loans]
   )
 
   const readSet = React.useMemo(() => new Set(read), [read])

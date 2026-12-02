@@ -8,6 +8,7 @@ import {
   CalendarClock,
   CheckCheck,
   FileText,
+  Handshake,
   Megaphone,
   Settings2,
   Sparkles,
@@ -37,6 +38,7 @@ import {
 } from "@/lib/use-notifications"
 import { useEntryData } from "@/lib/use-entry-data"
 import { useGoals } from "@/lib/use-goals"
+import { useLoans } from "@/lib/use-loans"
 import { useRates } from "@/lib/use-rates"
 import { useSettings } from "@/lib/use-settings"
 import { cn } from "@/lib/utils"
@@ -48,6 +50,7 @@ const KIND_ICONS: Record<NotificationKind, typeof Bell> = {
   rate: CalendarClock,
   summary: Sparkles,
   news: Megaphone,
+  loan: Handshake,
 }
 
 const emptySubscribe = () => () => {}
@@ -152,6 +155,7 @@ export function NotificationsMenu() {
   const mounted = useMounted()
   const { goals } = useGoals()
   const { entries } = useEntryData()
+  const { loans } = useLoans()
   const { settings } = useSettings()
   const { updatedAt, source } = useRates()
   const {
@@ -161,7 +165,14 @@ export function NotificationsMenu() {
     markAllRead,
     markRead,
     markUnread,
-  } = useNotifications(goals, entries, settings, updatedAt, source === "live")
+  } = useNotifications(
+    goals,
+    entries,
+    settings,
+    updatedAt,
+    source === "live",
+    loans
+  )
 
   const [open, setOpen] = React.useState(false)
   const [unreadOnly, setUnreadOnly] = React.useState(false)
