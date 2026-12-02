@@ -93,18 +93,90 @@ export function computeInterestForSpan(
   if (interestRate <= 0 || elapsedDays <= 0) return 0
 
   const periodDays = interestPeriod === "monthly" ? 30 : 365
-  const periods = elapsedDays / periodDays
-  const rate = interestRate / 100
+  const periods = Math.min(elapsedDays / periodDays, 1200)
+  const rate = Math.min(interestRate, 1000) / 100
 
   if (interestType === "simple") {
     return round2(principal * rate * periods)
   }
-  return round2(principal * (Math.pow(1 + rate, periods) - 1))
+  return round2(
+    principal * (Math.exp(Math.min(periods * Math.log(1 + rate), 20)) - 1)
+  )
+}
+
+/**
+ * Piecewise interest accrual across chronological repayment intervals up to
+ * `asOfIso`. Each repayment's `principalPart` reduces the interest-bearing
+ * principal from its calendar date onward (and for compound loans,
+ * `interestPart` reduces unpaid accrued interest before further compounding).
+ */
+export function computeAccruedInterest(
+  loan: Loan,
+  asOfIso = localIsoDay()
+): number {
+  if (loan.principal <= 0 || loan.interestType === "none") return 0
+  if (loan.interestType === "flat") {
+    return round2(Math.max(0, loan.flatInterestAmount))
+  }
+  if (loan.interestRate <= 0 || daysBetween(loan.startDate, asOfIso) <= 0) {
+    return 0
+  }
+
+  const periodDays = loan.interestPeriod === "monthly" ? 30 : 365
+  const rate = Math.min(Math.max(loan.interestRate, 0), 1000) / 100
+
+  const sortedRepayments = loan.repayments
+    .filter((r) => r.occurredAt.slice(0, 10) <= asOfIso)
+    .slice()
+    .sort((a, b) => a.occurredAt.localeCompare(b.occurredAt))
+
+  let runningPrincipal = loan.principal
+  let unpaidInterest = 0
+  let totalAccrued = 0
+  let cursorDate = loan.startDate
+
+  const accrueSegment = (days: number) => {
+    if (days <= 0) return
+    const periods = Math.min(days / periodDays, 1200)
+    if (loan.interestType === "simple") {
+      if (runningPrincipal <= 0) return
+      const seg = runningPrincipal * rate * periods
+      totalAccrued += seg
+      unpaidInterest += seg
+    } else {
+      const base = Math.max(0, runningPrincipal + unpaidInterest)
+      if (base <= 0) return
+      const seg =
+        base * (Math.exp(Math.min(periods * Math.log(1 + rate), 20)) - 1)
+      totalAccrued += seg
+      unpaidInterest += seg
+    }
+  }
+
+  for (const rep of sortedRepayments) {
+    const repDay = rep.occurredAt.slice(0, 10)
+    const eventDay = repDay < loan.startDate ? loan.startDate : repDay
+    const segDays = Math.max(0, daysBetween(cursorDate, eventDay))
+    accrueSegment(segDays)
+    cursorDate = eventDay
+
+    unpaidInterest = Math.max(0, unpaidInterest - Math.max(0, rep.interestPart))
+    runningPrincipal = Math.max(
+      0,
+      runningPrincipal - Math.max(0, rep.principalPart)
+    )
+  }
+
+  const tailDays = Math.max(0, daysBetween(cursorDate, asOfIso))
+  accrueSegment(tailDays)
+
+  return round2(totalAccrued)
 }
 
 export interface NextReminderInfo {
   date: string
-  reason: "overdue" | "due_today" | "scheduled_date" | "monthly_day" | "due_soon"
+  reason:
+    "overdue" | "due_today" | "scheduled_date" | "monthly_day" | "due_soon"
   label: string
 }
 
@@ -204,27 +276,17 @@ export function getLoanMetrics(
   const accrualEnd = !open && loan.settledAt ? loan.settledAt : todayIso
   const daysElapsed = Math.max(0, daysBetween(loan.startDate, accrualEnd))
 
-  const accruedInterest = computeInterestForSpan(
-    loan.principal,
-    loan.interestType,
-    loan.interestRate,
-    loan.interestPeriod,
-    loan.flatInterestAmount,
-    daysElapsed
-  )
+  const accruedInterest = computeAccruedInterest(loan, accrualEnd)
 
-  const projectedDays = loan.dueDate
-    ? Math.max(daysElapsed, daysBetween(loan.startDate, loan.dueDate))
-    : Math.max(daysElapsed, loan.interestPeriod === "monthly" ? 30 : 365)
+  const projectedEnd =
+    loan.dueDate && loan.dueDate > accrualEnd
+      ? loan.dueDate
+      : addDaysIso(
+          loan.startDate,
+          Math.max(daysElapsed, loan.interestPeriod === "monthly" ? 30 : 365)
+        )
 
-  const projectedInterest = computeInterestForSpan(
-    loan.principal,
-    loan.interestType,
-    loan.interestRate,
-    loan.interestPeriod,
-    loan.flatInterestAmount,
-    projectedDays
-  )
+  const projectedInterest = computeAccruedInterest(loan, projectedEnd)
 
   const paidTotal = round2(
     loan.repayments.reduce((sum, r) => sum + r.amount, 0)
@@ -300,7 +362,8 @@ export function describeReminderSchedule(loan: Loan): string {
   const parts: string[] = []
   if (loan.includeInMonthlyDigest) parts.push("Monthly statement")
   if (loan.reminderEnabled) {
-    if (loan.reminderDate) parts.push(`On ${formatShortDate(loan.reminderDate)}`)
+    if (loan.reminderDate)
+      parts.push(`On ${formatShortDate(loan.reminderDate)}`)
     if (loan.monthlyReminderDay) {
       parts.push(`Every month day ${loan.monthlyReminderDay}`)
     }
@@ -617,12 +680,6 @@ export function buildLoanAgreementHTML(
       </div>
       <div style="font-size:13px;line-height:1.7;white-space:pre-wrap;color:#111827">${escapeHtml(loan.agreementText || "No written agreement text recorded.")}</div>
     </div>
-
-    ${
-      loan.note
-        ? `<div style="margin-top:14px;font-size:12px;color:#4b5563"><strong>Private note:</strong> ${escapeHtml(loan.note)}</div>`
-        : ""
-    }
 
     <div style="margin-top:22px">
       <div style="font-size:10px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#6b7280;margin-bottom:8px">Repayment History</div>

@@ -29,11 +29,7 @@ import { InteractiveHoverButton } from "@/components/ui/interactive-hover-button
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { newId } from "@/lib/id"
-import {
-  formatNativeMoney,
-  getLoanMetrics,
-  round2,
-} from "@/lib/loans"
+import { formatNativeMoney, getLoanMetrics, round2 } from "@/lib/loans"
 import { useEntryData } from "@/lib/use-entry-data"
 import { useMoney } from "@/lib/use-money"
 import type { Loan, LoanRepayment } from "@/lib/types"
@@ -53,7 +49,7 @@ interface RepaymentDialogProps {
     loanId: string,
     repayment: LoanRepayment,
     markSettledIfPaid: boolean
-  ) => void
+  ) => Promise<void> | void
 }
 
 export function RepaymentDialog({
@@ -66,17 +62,20 @@ export function RepaymentDialog({
   const { convert, privacyMode } = useMoney()
   const { saveEntry } = useEntryData()
 
+  const [occurredAt, setOccurredAt] = React.useState(() => nowLocal())
+
+  const asOfDay = occurredAt ? occurredAt.slice(0, 10) : undefined
   const metrics = React.useMemo(
-    () => (loan ? getLoanMetrics(loan) : null),
-    [loan]
+    () => (loan ? getLoanMetrics(loan, asOfDay) : null),
+    [loan, asOfDay]
   )
 
-  const [occurredAt, setOccurredAt] = React.useState(() => nowLocal())
-  const [amountText, setAmountText] = React.useState(() =>
-    metrics && metrics.remainingBalance > 0
-      ? String(metrics.remainingBalance)
+  const [amountText, setAmountText] = React.useState(() => {
+    const initial = loan ? getLoanMetrics(loan) : null
+    return initial && initial.remainingBalance > 0
+      ? String(initial.remainingBalance)
       : ""
-  )
+  })
   const [customSplit, setCustomSplit] = React.useState(false)
   const [interestPartText, setInterestPartText] = React.useState("")
   const [method, setMethod] = React.useState<string | null>(
@@ -85,6 +84,8 @@ export function RepaymentDialog({
   const [note, setNote] = React.useState("")
   const [markSettled, setMarkSettled] = React.useState(true)
   const [syncInterestToLedger, setSyncInterestToLedger] = React.useState(false)
+  const [saving, setSaving] = React.useState(false)
+  const [saveError, setSaveError] = React.useState<string | null>(null)
 
   if (!loan || !metrics) return null
 
@@ -111,14 +112,14 @@ export function RepaymentDialog({
   const remainingAfter = round2(
     Math.max(0, metrics.remainingBalance - safeAmount)
   )
-  const canSave = safeAmount > 0 && Boolean(occurredAt)
+  const canSave = safeAmount > 0 && Boolean(occurredAt) && !saving
 
   function applyQuickAmount(value: number) {
     setAmountText(String(round2(Math.max(0, value))))
     setCustomSplit(false)
   }
 
-  function handleSave() {
+  async function handleSave() {
     if (!loan || !canSave) return
 
     const repayment: LoanRepayment = {
@@ -131,7 +132,17 @@ export function RepaymentDialog({
       note: note.trim() || undefined,
     }
 
-    onSubmit(loan.id, repayment, markSettled)
+    setSaving(true)
+    setSaveError(null)
+    try {
+      await onSubmit(loan.id, repayment, markSettled)
+    } catch (cause) {
+      setSaveError(
+        cause instanceof Error ? cause.message : "Could not save repayment."
+      )
+      setSaving(false)
+      return
+    }
 
     if (syncInterestToLedger && interestPart > 0) {
       const usdInterest = round2(convert(interestPart, loan.currency, "USD"))
@@ -148,6 +159,7 @@ export function RepaymentDialog({
       }
     }
 
+    setSaving(false)
     onOpenChange(false)
   }
 
@@ -307,8 +319,13 @@ export function RepaymentDialog({
                     onChange={(e) => setInterestPartText(e.target.value)}
                   />
                   <FieldDescription>
-                    The rest ({formatNativeMoney(principalPart, loan.currency)})
-                    reduces principal.
+                    The rest (
+                    {formatNativeMoney(
+                      principalPart,
+                      loan.currency,
+                      privacyMode
+                    )}
+                    ) reduces principal.
                   </FieldDescription>
                 </Field>
               ) : null}
@@ -346,13 +363,14 @@ export function RepaymentDialog({
                 </span>
                 <span className="text-[11px] text-muted-foreground">
                   Balance after payment:{" "}
-                  {formatNativeMoney(remainingAfter, loan.currency, privacyMode)}
+                  {formatNativeMoney(
+                    remainingAfter,
+                    loan.currency,
+                    privacyMode
+                  )}
                 </span>
               </div>
-              <Switch
-                checked={markSettled}
-                onCheckedChange={setMarkSettled}
-              />
+              <Switch checked={markSettled} onCheckedChange={setMarkSettled} />
             </div>
 
             {interestPart > 0 ? (
@@ -381,12 +399,22 @@ export function RepaymentDialog({
           </div>
         </FieldGroup>
 
+        {saveError ? (
+          <p className="text-xs text-destructive">{saveError}</p>
+        ) : null}
+
         <DialogFooter>
-          <InteractiveHoverButton onClick={() => onOpenChange(false)}>
+          <InteractiveHoverButton
+            disabled={saving}
+            onClick={() => onOpenChange(false)}
+          >
             Cancel
           </InteractiveHoverButton>
-          <InteractiveHoverButton disabled={!canSave} onClick={handleSave}>
-            Save Repayment
+          <InteractiveHoverButton
+            disabled={!canSave}
+            onClick={() => void handleSave()}
+          >
+            {saving ? "Saving…" : "Save Repayment"}
           </InteractiveHoverButton>
         </DialogFooter>
       </DialogContent>

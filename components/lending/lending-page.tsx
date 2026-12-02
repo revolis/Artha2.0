@@ -430,11 +430,13 @@ export function LendingPage() {
   function handlePrintAgreement(loan: Loan) {
     const metrics = getLoanMetrics(loan, today)
     const html = buildLoanAgreementHTML(loan, metrics, profile.name)
-    const win = window.open("", "_blank", "noopener,noreferrer")
-    if (!win) return
-    win.document.open()
-    win.document.write(html)
-    win.document.close()
+    // Passing noopener,noreferrer to window.open("", ...) makes browsers return
+    // null so document.write() never runs. Opening a Blob URL preserves full
+    // opener isolation while rendering the printable agreement cleanly.
+    const blob = new Blob([html], { type: "text/html;charset=utf-8" })
+    const url = URL.createObjectURL(blob)
+    window.open(url, "_blank", "noopener,noreferrer")
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
   }
 
   function handleExportCsv() {
@@ -460,9 +462,7 @@ export function LendingPage() {
       )
     }
     if (!loan.dueDate) {
-      return (
-        <span className="text-xs text-muted-foreground">Open-ended</span>
-      )
+      return <span className="text-xs text-muted-foreground">Open-ended</span>
     }
     if (metrics.isOverdue && metrics.daysUntilDue !== null) {
       return (
@@ -720,21 +720,21 @@ export function LendingPage() {
             <TabsTrigger value="agreements">
               <Handshake className="size-3.5" />
               Agreements
-              <span className="ml-1 text-xs opacity-65 tabular-nums">
+              <span className="ml-1 text-xs tabular-nums opacity-65">
                 {loans.length}
               </span>
             </TabsTrigger>
             <TabsTrigger value="people">
               <Users className="size-3.5" />
               By Person
-              <span className="ml-1 text-xs opacity-65 tabular-nums">
+              <span className="ml-1 text-xs tabular-nums opacity-65">
                 {counterparties.length}
               </span>
             </TabsTrigger>
             <TabsTrigger value="reminders">
               <AlarmClock className="size-3.5" />
               Reminders &amp; Alerts
-              <span className="ml-1 text-xs opacity-65 tabular-nums">
+              <span className="ml-1 text-xs tabular-nums opacity-65">
                 {upcomingSchedule.length}
               </span>
             </TabsTrigger>
@@ -1247,7 +1247,10 @@ export function LendingPage() {
                 const netPositive = person.netUsd > 0.01
                 const netNegative = person.netUsd < -0.01
                 return (
-                  <Card key={person.key} className="flex flex-col justify-between">
+                  <Card
+                    key={person.key}
+                    className="flex flex-col justify-between"
+                  >
                     <CardHeader className="pb-3">
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex min-w-0 flex-col gap-1">
@@ -1400,8 +1403,8 @@ export function LendingPage() {
                     Include in Monthly Email Statement (1st of Month)
                   </span>
                   <span className="text-xs text-muted-foreground">
-                    Adds an open Borrow &amp; Lend recap section to your
-                    monthly Artha statement email.
+                    Adds an open Borrow &amp; Lend recap section to your monthly
+                    Artha statement email.
                   </span>
                 </div>
                 <Switch
@@ -1444,8 +1447,8 @@ export function LendingPage() {
             <CardContent>
               {upcomingSchedule.length === 0 ? (
                 <p className="py-6 text-center text-sm text-muted-foreground">
-                  No upcoming alerts scheduled. Set a due date, specific reminder
-                  date, or monthly day on any open agreement.
+                  No upcoming alerts scheduled. Set a due date, specific
+                  reminder date, or monthly day on any open agreement.
                 </p>
               ) : (
                 <div className="flex flex-col divide-y">
@@ -1513,7 +1516,9 @@ export function LendingPage() {
 
       {/* Dialogs */}
       <LoanFormDialog
-        key={formOpen ? (editing?.id ?? `create-${defaultDirection}`) : "closed"}
+        key={
+          formOpen ? (editing?.id ?? `create-${defaultDirection}`) : "closed"
+        }
         loan={editing}
         defaultDirection={defaultDirection}
         open={formOpen}

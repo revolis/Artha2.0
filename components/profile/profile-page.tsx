@@ -61,7 +61,7 @@ import {
   useProfile,
   validateUsername,
 } from "@/lib/use-profile"
-import { getEntryYear } from "@/lib/mock-data"
+import { getEntryYear } from "@/lib/entry-math"
 import type { SocialLink, UserProfile } from "@/lib/types"
 import { newId } from "@/lib/id"
 import { cn } from "@/lib/utils"
@@ -109,7 +109,9 @@ function ProfileForm({ profile }: { profile: UserProfile }) {
 
   const [draft, setDraft] = React.useState<UserProfile>(profile)
   const [uploadError, setUploadError] = React.useState<string | null>(null)
+  const [saveError, setSaveError] = React.useState<string | null>(null)
   const [uploading, setUploading] = React.useState(false)
+  const [saving, setSaving] = React.useState(false)
   const [copied, setCopied] = React.useState(false)
   const [saved, setSaved] = React.useState(false)
   const fileInputRef = React.useRef<HTMLInputElement>(null)
@@ -148,6 +150,7 @@ function ProfileForm({ profile }: { profile: UserProfile }) {
   function update<K extends keyof UserProfile>(key: K, value: UserProfile[K]) {
     setDraft((prev) => ({ ...prev, [key]: value }))
     setSaved(false)
+    setSaveError(null)
   }
 
   function updateSocial(id: string, patch: Partial<SocialLink>) {
@@ -185,19 +188,33 @@ function ProfileForm({ profile }: { profile: UserProfile }) {
     }
   }
 
-  function handleSave() {
-    if (usernameError) return
-    saveProfile({ ...draft, email: profile.email })
-    // Whatever was uploaded and then replaced before saving is now unreachable.
-    // The photo being saved is spared; the previous one is dealt with by
-    // saveProfile, which is the only place that knows what it replaced.
-    const abandoned = uploadedHere.current.filter(
-      (path) => path !== draft.avatarPath
-    )
-    savedAvatarPathRef.current = draft.avatarPath
-    uploadedHere.current = []
-    for (const path of abandoned) void removeAvatar(path)
-    setSaved(true)
+  async function handleSave() {
+    if (usernameError || saving || uploading) return
+    setSaving(true)
+    setSaveError(null)
+    try {
+      await saveProfile({ ...draft, email: profile.email })
+      if (!mountedRef.current) return
+      // Whatever was uploaded and then replaced before saving is now unreachable.
+      // The photo being saved is spared; the previous one is dealt with by
+      // saveProfile, which is the only place that knows what it replaced.
+      const abandoned = uploadedHere.current.filter(
+        (path) => path !== draft.avatarPath
+      )
+      savedAvatarPathRef.current = draft.avatarPath
+      uploadedHere.current = []
+      for (const path of abandoned) void removeAvatar(path)
+      setSaved(true)
+    } catch (cause) {
+      if (mountedRef.current) {
+        setSaveError(
+          cause instanceof Error ? cause.message : "Could not save profile."
+        )
+        setSaved(false)
+      }
+    } finally {
+      if (mountedRef.current) setSaving(false)
+    }
   }
 
   /** Puts the form back to the saved profile, throwing away unsaved uploads. */
@@ -242,15 +259,24 @@ function ProfileForm({ profile }: { profile: UserProfile }) {
         </div>
         <div className="flex items-center gap-2">
           {dirty ? (
-            <Button variant="ghost" onClick={handleDiscard}>
+            <Button variant="ghost" disabled={saving} onClick={handleDiscard}>
               Discard
             </Button>
           ) : null}
-          <Button onClick={handleSave} disabled={!dirty || !!usernameError}>
-            {saved && !dirty ? "Saved" : "Save changes"}
+          <Button
+            onClick={() => void handleSave()}
+            disabled={!dirty || !!usernameError || saving || uploading}
+          >
+            {saving ? "Saving…" : saved && !dirty ? "Saved" : "Save changes"}
           </Button>
         </div>
       </div>
+
+      {saveError ? (
+        <p className="rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-2.5 text-sm text-destructive">
+          {saveError}
+        </p>
+      ) : null}
 
       <div className="grid gap-4 lg:grid-cols-[320px_1fr]">
         <Card>
@@ -635,7 +661,7 @@ function ProfileForm({ profile }: { profile: UserProfile }) {
 }
 
 export function ProfilePage() {
-  const { profile, loaded } = useProfile()
+  const { profile, loaded, error, retryLoadProfile } = useProfile()
   const mounted = useMounted()
 
   return (
@@ -645,6 +671,18 @@ export function ProfilePage() {
         // must not mount until the real profile has arrived — otherwise the
         // fields keep the placeholder even after the account loads.
         <ProfileForm key={profile.id} profile={profile} />
+      ) : mounted && error ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Could not load profile</CardTitle>
+            <CardDescription>{error}</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Button variant="outline" onClick={retryLoadProfile}>
+              Try again
+            </Button>
+          </CardContent>
+        </Card>
       ) : (
         <div className="flex flex-col gap-4">
           <Skeleton className="h-10 w-48" />

@@ -62,35 +62,51 @@ function write(next: RateState) {
   for (const listener of listeners) listener()
 }
 
-/** Reads the most recent day's rates. Falls back to the seed on any trouble. */
-async function load(): Promise<void> {
-  if (inFlight) return inFlight
-  inFlight = (async () => {
-    try {
-      const supabase = createClient()
-      const { data } = await supabase
-        .from("fx_rates")
-        .select("as_of, rates, source, fetched_at")
-        .order("as_of", { ascending: false })
-        .limit(1)
-        .maybeSingle()
+function sanitizeRates(raw: unknown): RateTable {
+  const merged: RateTable = { ...SEED_RATES }
+  if (!raw || typeof raw !== "object") return merged
+  for (const code of Object.keys(SEED_RATES) as Currency[]) {
+    const val = (raw as Record<string, unknown>)[code]
+    if (typeof val === "number" && Number.isFinite(val) && val > 0) {
+      merged[code] = val
+    }
+  }
+  merged.USD = 1
+  return merged
+}
 
-      if (data?.rates) {
-        write({
-          // Merged over the seed so a currency added later still has a rate
-          // even if the stored row predates it.
-          rates: { ...SEED_RATES, ...(data.rates as Partial<RateTable>) },
-          updatedAt: data.as_of,
-          source: data.source === "live" ? "live" : "seed",
-          checkedAt: data.fetched_at ?? null,
-        })
-      }
-    } finally {
-      loaded = true
+/** Reads the most recent day's rates. Falls back to the seed on any trouble. */
+async function load(force = false): Promise<void> {
+  if (inFlight && !force) return inFlight
+  const task = (async () => {
+    const supabase = createClient()
+    const { data, error } = await supabase
+      .from("fx_rates")
+      .select("as_of, rates, source, fetched_at")
+      .order("as_of", { ascending: false })
+      .limit(1)
+      .maybeSingle()
+
+    if (error) return
+    if (data?.rates) {
+      write({
+        // Merged over the seed with finite > 0 guards so malformed rows can
+        // never produce NaN/Infinity conversions.
+        rates: sanitizeRates(data.rates),
+        updatedAt: data.as_of,
+        source: data.source === "live" ? "live" : "seed",
+        checkedAt: data.fetched_at ?? null,
+      })
+    }
+    loaded = true
+  })()
+  inFlight = task
+  void task.finally(() => {
+    if (inFlight === task) {
       inFlight = null
     }
-  })()
-  return inFlight
+  })
+  return task
 }
 
 function subscribe(onChange: () => void) {
@@ -134,7 +150,7 @@ export async function fetchLiveRates(): Promise<RateState> {
   if (data?.error) throw new Error(String(data.error))
 
   loaded = false
-  await load()
+  await load(true)
   return cache
 }
 
@@ -161,5 +177,16 @@ export function rateFor(
   from: Currency,
   to: Currency
 ): number {
-  return table[to] / table[from]
+  if (from === to) return 1
+  const fromRate = table[from]
+  const toRate = table[to]
+  if (
+    !Number.isFinite(fromRate) ||
+    fromRate <= 0 ||
+    !Number.isFinite(toRate) ||
+    toRate <= 0
+  ) {
+    return SEED_RATES[to] / SEED_RATES[from]
+  }
+  return toRate / fromRate
 }

@@ -31,7 +31,7 @@ import {
 import { InteractiveHoverButton } from "@/components/ui/interactive-hover-button"
 import { normaliseAttachments } from "@/lib/attachments"
 import { getCategoryIcon } from "@/lib/category-icons"
-import { getNetAmount } from "@/lib/mock-data"
+import { getNetAmount } from "@/lib/entry-math"
 import { useMoney } from "@/lib/use-money"
 import { tagStyle } from "@/lib/tag-colors"
 import type { Entry, Source } from "@/lib/types"

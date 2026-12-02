@@ -1,0 +1,14 @@
+# Supabase Edge Function gateway settings.
+# Committed so deploys never accidentally relax JWT verification on private endpoints.
+
+[functions.delete-account]
+verify_jwt = true
+
+[functions.send-notification-emails]
+verify_jwt = true
+
+[functions.send-message]
+verify_jwt = false
+
+[functions.refresh-rates]
+verify_jwt = false

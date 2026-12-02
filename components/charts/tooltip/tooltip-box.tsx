@@ -97,11 +97,16 @@ function TooltipBoxInner({
 
   const tw = tooltipWidthRef.current
   const th = tooltipHeightRef.current
+  const edgePad = 8
   const shouldFlipX = x + tw + offset > containerWidth
-  const targetX = shouldFlipX ? x - offset - tw : x + offset
+  const rawX = shouldFlipX ? x - offset - tw : x + offset
+  const targetX = Math.max(
+    edgePad,
+    Math.min(rawX, Math.max(edgePad, containerWidth - tw - edgePad))
+  )
   const targetY = Math.max(
     offset,
-    Math.min(y - th / 2, containerHeight - th - offset)
+    Math.min(y - th / 2, Math.max(offset, containerHeight - th - offset))
   )
 
   const animatedLeft = useSpring(targetX, effectiveSpring)
@@ -130,10 +135,14 @@ function TooltipBoxInner({
     const w2 = tooltipWidthRef.current
     const h2 = tooltipHeightRef.current
     const flip = x + w2 + offset > containerWidth
-    const tx = flip ? x - offset - w2 : x + offset
+    const rawTx = flip ? x - offset - w2 : x + offset
+    const tx = Math.max(
+      edgePad,
+      Math.min(rawTx, Math.max(edgePad, containerWidth - w2 - edgePad))
+    )
     const ty = Math.max(
       offset,
-      Math.min(y - h2 / 2, containerHeight - h2 - offset)
+      Math.min(y - h2 / 2, Math.max(offset, containerHeight - h2 - offset))
     )
     if (!animate) {
       setStaticPosition({ left: tx, top: ty })

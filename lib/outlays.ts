@@ -20,6 +20,25 @@ export {
   round2,
 }
 
+/** Calendar-aware month addition clamping end-of-month dates (e.g. Jan 31 + 1m -> Feb 28/29). */
+export function addMonthsIso(iso: string, months: number): string {
+  const [y, m, d] = iso.slice(0, 10).split("-").map(Number)
+  if (!y || !m || !d) return iso
+  const totalMonths = y * 12 + (m - 1) + months
+  const targetYear = Math.floor(totalMonths / 12)
+  const targetMonth = ((totalMonths % 12) + 12) % 12
+  const lastDay = new Date(
+    Date.UTC(targetYear, targetMonth + 1, 0)
+  ).getUTCDate()
+  const clampedDay = Math.min(d, lastDay)
+  return `${targetYear}-${String(targetMonth + 1).padStart(2, "0")}-${String(clampedDay).padStart(2, "0")}`
+}
+
+/** Calendar-aware year addition clamping Feb 29 -> Feb 28 on non-leap years. */
+export function addYearsIso(iso: string, years: number): string {
+  return addMonthsIso(iso, years * 12)
+}
+
 export const OUTLAY_CATEGORIES: string[] = [
   "AI Subscriptions",
   "Airdrop Farming",
@@ -57,6 +76,7 @@ export interface OutlayMetrics {
   unitCostEffective: number | null
   returnCount: number
   costTopupCount: number
+  isPureUpside: boolean
   isProfitable: boolean
   isBreakEven: boolean
   isSunk: boolean
@@ -75,11 +95,13 @@ export function getOutlayMetrics(outlay: Outlay): OutlayMetrics {
     returnEvents.reduce((sum, event) => sum + event.amount, 0)
   )
   const netProfit = round2(totalReturned - totalInvested)
+  const isPureUpside = totalInvested === 0 && totalReturned > 0
   const roiPct =
     totalInvested > 0 ? round2((netProfit / totalInvested) * 100) : 0
   const multiple = totalInvested > 0 ? round2(totalReturned / totalInvested) : 0
-  const recoveryPct =
-    totalInvested > 0
+  const recoveryPct = isPureUpside
+    ? 100
+    : totalInvested > 0
       ? Math.min(100, Math.round((totalReturned / totalInvested) * 100))
       : 0
   const breakEvenRemaining = round2(Math.max(0, totalInvested - totalReturned))
@@ -127,10 +149,43 @@ export function getOutlayMetrics(outlay: Outlay): OutlayMetrics {
     unitCostEffective,
     returnCount: returnEvents.length,
     costTopupCount: costEvents.length,
+    isPureUpside,
     isProfitable,
     isBreakEven,
     isSunk,
   }
+}
+
+/**
+ * Per-cycle renewal cost for a recurring outlay.
+ * Anchors to explicit renewal events (so plan price changes propagate) or the
+ * subscription's initialCost, ignoring ad-hoc extra cost top-ups.
+ */
+export function getOutlayRenewalCost(outlay: Outlay): number {
+  let latestRenewal: Outlay["events"][number] | undefined
+  for (const event of outlay.events) {
+    if (event.kind !== "cost") continue
+    if (!event.label || !/renewal/i.test(event.label)) continue
+    if (
+      !latestRenewal ||
+      event.occurredAt.localeCompare(latestRenewal.occurredAt) > 0
+    ) {
+      latestRenewal = event
+    }
+  }
+  if (latestRenewal) return round2(Math.max(0, latestRenewal.amount))
+  if (outlay.initialCost > 0) return round2(outlay.initialCost)
+  let latestCost: Outlay["events"][number] | undefined
+  for (const event of outlay.events) {
+    if (event.kind !== "cost") continue
+    if (
+      !latestCost ||
+      event.occurredAt.localeCompare(latestCost.occurredAt) > 0
+    ) {
+      latestCost = event
+    }
+  }
+  return round2(Math.max(0, latestCost ? latestCost.amount : 0))
 }
 
 export interface CategoryRoiRow {
@@ -142,6 +197,7 @@ export interface CategoryRoiRow {
   netUsd: number
   roiPct: number
   multiple: number
+  isPureUpside: boolean
 }
 
 export function computeCategoryRoi(
@@ -189,6 +245,7 @@ export function computeCategoryRoi(
       const investedUsd = round2(bucket.investedUsd)
       const returnedUsd = round2(bucket.returnedUsd)
       const netUsd = round2(returnedUsd - investedUsd)
+      const isPureUpside = investedUsd === 0 && returnedUsd > 0
       const roiPct = investedUsd > 0 ? round2((netUsd / investedUsd) * 100) : 0
       const multiple = investedUsd > 0 ? round2(returnedUsd / investedUsd) : 0
       return {
@@ -200,6 +257,7 @@ export function computeCategoryRoi(
         netUsd,
         roiPct,
         multiple,
+        isPureUpside,
       }
     })
     .sort(
@@ -241,20 +299,7 @@ export function computeSubscriptionBurn(
 
     activeRecurringCount += 1
 
-    let latestCostEvent: Outlay["events"][number] | undefined
-    for (const event of outlay.events) {
-      if (event.kind !== "cost") continue
-      if (
-        !latestCostEvent ||
-        event.occurredAt.localeCompare(latestCostEvent.occurredAt) > 0
-      ) {
-        latestCostEvent = event
-      }
-    }
-
-    const renewalCost = round2(
-      latestCostEvent ? latestCostEvent.amount : outlay.initialCost
-    )
+    const renewalCost = getOutlayRenewalCost(outlay)
     const costUsd = toUsd(renewalCost, outlay.currency)
 
     if (outlay.billingCycle === "monthly") {
@@ -349,8 +394,8 @@ export function outlaysToCSV(outlays: Outlay[]): string {
       m.totalInvested,
       m.totalReturned,
       m.netProfit,
-      m.roiPct,
-      m.multiple,
+      m.isPureUpside ? "Pure Upside" : m.roiPct,
+      m.isPureUpside ? "" : m.multiple,
       m.recoveryPct,
       m.breakEvenRemaining,
       m.paybackDays ?? "",

@@ -12,8 +12,16 @@ export const CURRENCY_NAMES: Record<Currency, string> = {
   AED: "UAE Dirham",
 }
 
-/** Rounds sensibly for the currency: no paisa on rupee amounts. */
+/** Rounds sensibly for the currency and preserves precision for sub-unit rates (e.g. NPR -> USD). */
 export function formatRateNumber(value: number, currency: Currency): string {
+  if (!Number.isFinite(value)) return "0.00"
+  if (value > 0 && value < 1) {
+    const maxDecimals = value < 0.01 ? 6 : 4
+    return new Intl.NumberFormat("en-US", {
+      minimumFractionDigits: 4,
+      maximumFractionDigits: maxDecimals,
+    }).format(value)
+  }
   const decimals = currency === "NPR" || currency === "INR" ? 2 : 4
   return new Intl.NumberFormat("en-US", {
     minimumFractionDigits: 2,

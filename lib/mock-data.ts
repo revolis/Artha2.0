@@ -2,13 +2,21 @@
 // comes from here (seeded into localStorage-backed stores by lib/local-store.ts).
 
 import { demoEntries } from "@/lib/demo-entries"
+import {
+  DEFAULT_SETTINGS,
+  getAvgMonthlyIncome,
+  getEntryYear,
+  getNetAmount,
+} from "@/lib/entry-math"
 import type { AppSettings, Entry, Goal, Source, UserProfile } from "@/lib/types"
+
+export { getAvgMonthlyIncome, getEntryYear, getNetAmount }
 
 export const mockUser: UserProfile = {
   id: "u_1",
-  username: "rajan",
-  name: "Rajan",
-  email: "thematrixogs@gmail.com",
+  username: "demo",
+  name: "Demo User",
+  email: "demo@artha.example",
   avatarId: "aurora",
   bio: "Tracking all my income and expenses in one place.",
   location: "Kathmandu, Nepal",
@@ -22,29 +30,7 @@ export const mockUser: UserProfile = {
   createdAt: "2024-01-15",
 }
 
-export const mockSettings: AppSettings = {
-  displayCurrency: "USD",
-  language: "en",
-  timezone: "Asia/Kathmandu",
-  timeFormat: "12h",
-  // Matches the settings column default. The monthly statement is the one
-  // email that arrives without being asked for — a summary of your own month,
-  // to an address verified at sign-up, with a switch in Settings that turns it
-  // off. The weekly one stays opt-in: twelve a year is a service, fifty-two is
-  // a habit someone should choose.
-  notifications: {
-    goalMilestones: { inApp: true, email: false },
-    weeklySummary: { inApp: true, email: false },
-    monthlyReport: { inApp: true, email: true },
-    largeEntries: { inApp: true, email: false },
-    rateSync: { inApp: false, email: false },
-    productNews: { inApp: false, email: false },
-    loanReminders: { inApp: true, email: true },
-  },
-  privacyMode: false,
-  loginMethod: "google",
-  hasPassword: false,
-}
+export const mockSettings: AppSettings = DEFAULT_SETTINGS
 
 // Display currency, privacy and the active rate table used to live here as
 // mutable module variables. They are React state now — see lib/use-money.ts —
@@ -318,48 +304,8 @@ export const mockEntries: Entry[] = [
   ...demoEntries,
 ].sort((a, b) => b.datetime.localeCompare(a.datetime))
 
-// Money in minus money out. Profit adds; loss, fee, and tax subtract;
-// p2p and transfer just move money around, so they don't count.
-export function getNetAmount(entry: Entry): number {
-  if (entry.type === "profit") return entry.amount
-  if (entry.type === "loss" || entry.type === "fee" || entry.type === "tax") {
-    return -entry.amount
-  }
-  return 0
-}
-
-export function getEntryYear(entry: Entry): number {
-  return Number(entry.datetime.slice(0, 4))
-}
-
-// Average monthly income for a year, in USD, from real entries.
-// The current year divides by the months elapsed so far; any other year
-// divides by 12, whether it's behind us or planned ahead.
-//
-// The current year also stops counting at today. It used to total the whole
-// year and divide by the months gone by, so anything dated ahead — and Artha
-// lets you date an entry ahead — was earned in a month the divisor never
-// counted. Nine entries booked into the rest of 2026 pushed the reported
-// average 6% above what the year had actually paid.
-//
-// The divisor still counts the month in progress as a whole month, so early in
-// a month the figure reads a little low. That is the safer way round for a
-// number a person might plan against, and it is the reading "per month so far"
-// usually gets.
-export function getAvgMonthlyIncome(
-  entries: Entry[],
-  year: number,
-  now = new Date()
-): number {
-  const current = year === now.getFullYear()
-  const months = current ? now.getMonth() + 1 : 12
-  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`
-  const total = entries
-    .filter((entry) => getEntryYear(entry) === year)
-    .filter((entry) => !current || entry.datetime.slice(0, 10) <= today)
-    .reduce((sum, entry) => sum + getNetAmount(entry), 0)
-  return total / months
-}
+// Entry math helpers (getNetAmount, getEntryYear, getAvgMonthlyIncome) now live
+// in lib/entry-math.ts and are re-exported above.
 
 // Conversion and formatting now live in lib/money.ts as pure functions, bound
 // to the reader's settings by lib/use-money.ts.

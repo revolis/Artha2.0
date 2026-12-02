@@ -62,41 +62,46 @@ export function useLoans() {
   }, [])
 
   const addRepayment = React.useCallback(
-    (loanId: string, repayment: LoanRepayment, markSettledIfPaid = true) => {
-      const today = localIsoDay()
-      void loansStore
-        .mutate((prev) =>
-          prev.map((loan) => {
-            if (loan.id !== loanId) return loan
-            const nextRepayments = [repayment, ...loan.repayments].sort(
-              (a, b) => b.occurredAt.localeCompare(a.occurredAt)
-            )
-            const previewLoan: Loan = { ...loan, repayments: nextRepayments }
-            const metrics = getLoanMetrics(previewLoan, today)
-            let nextStatus: LoanStatus = loan.status
-            let settledAt = loan.settledAt
+    async (
+      loanId: string,
+      repayment: LoanRepayment,
+      markSettledIfPaid = true
+    ): Promise<void> => {
+      const repaymentDay = repayment.occurredAt.slice(0, 10) || localIsoDay()
+      await loansStore.mutate((prev) =>
+        prev.map((loan) => {
+          if (loan.id !== loanId) return loan
+          const nextRepayments = [repayment, ...loan.repayments].sort((a, b) =>
+            b.occurredAt.localeCompare(a.occurredAt)
+          )
+          const previewLoan: Loan = { ...loan, repayments: nextRepayments }
+          // Evaluate payoff as of the repayment date so backdated full payoffs
+          // settle accurately instead of adding post-payoff interest.
+          const metrics = getLoanMetrics(previewLoan, repaymentDay)
+          let nextStatus: LoanStatus = loan.status
+          let settledAt = loan.settledAt
 
-            if (markSettledIfPaid && metrics.remainingBalance <= 0.01) {
-              nextStatus = "settled"
-              settledAt = repayment.occurredAt.slice(0, 10)
-            } else if (nextRepayments.length > 0 && loan.status === "active") {
-              nextStatus = "partially_paid"
-            }
+          if (markSettledIfPaid && metrics.remainingBalance <= 0.01) {
+            nextStatus = "settled"
+            settledAt = repaymentDay
+          } else if (nextRepayments.length > 0 && loan.status === "active") {
+            nextStatus = "partially_paid"
+          }
 
-            return {
-              ...previewLoan,
-              status: nextStatus,
-              settledAt,
-            }
-          })
-        )
-        .catch(() => {})
+          return {
+            ...previewLoan,
+            status: nextStatus,
+            settledAt,
+          }
+        })
+      )
     },
     []
   )
 
   const deleteRepayment = React.useCallback(
     (loanId: string, repaymentId: string) => {
+      const today = localIsoDay()
       void loansStore
         .mutate((prev) =>
           prev.map((loan) => {
@@ -107,9 +112,27 @@ export function useLoans() {
             let nextStatus: LoanStatus = loan.status
             let settledAt = loan.settledAt
             if (loan.status === "settled" || loan.status === "partially_paid") {
-              nextStatus =
+              const candidateStatus: LoanStatus =
                 nextRepayments.length > 0 ? "partially_paid" : "active"
-              settledAt = undefined
+              const recomputed = getLoanMetrics(
+                {
+                  ...loan,
+                  repayments: nextRepayments,
+                  status: candidateStatus,
+                  settledAt: undefined,
+                },
+                today
+              )
+              if (
+                loan.status === "settled" &&
+                recomputed.remainingBalance <= 0.01
+              ) {
+                nextStatus = "settled"
+                settledAt = loan.settledAt
+              } else {
+                nextStatus = candidateStatus
+                settledAt = undefined
+              }
             }
             return {
               ...loan,
@@ -135,7 +158,9 @@ export function useLoans() {
               ...loan,
               status,
               settledAt:
-                status === "settled" || status === "forgiven"
+                status === "settled" ||
+                status === "forgiven" ||
+                status === "defaulted"
                   ? (loan.settledAt ?? today)
                   : undefined,
             }

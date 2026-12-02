@@ -9,6 +9,21 @@
 -- entirely. That is why handle_new_user falls back to the provider's metadata
 -- rather than storing an empty string.
 
+-- Prerequisite schema objects referenced by the LANGUAGE sql function body
+-- below so fresh database rebuilds (`supabase db reset`) succeed regardless
+-- of snapshot ordering. Idempotent and safe on existing databases.
+create extension if not exists pg_net;
+
+create table if not exists public.fx_rates (
+  as_of date primary key,
+  rates jsonb not null,
+  source text not null default 'live',
+  fetched_at timestamptz not null default now()
+);
+
+alter table public.goals add column if not exists track_category text;
+alter table public.profiles add column if not exists avatar_path text;
+
 CREATE OR REPLACE FUNCTION public.notification_digest(kind text)
  RETURNS TABLE(user_id uuid, email text, display_name text, entry_count bigint, net numeric, income numeric, outgoings numeric, period_start date, period_end date, detail jsonb)
  LANGUAGE sql

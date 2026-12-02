@@ -32,14 +32,42 @@ const CURRENCY_LOCALES: Record<Currency, string> = {
   AED: "en-AE",
 }
 
+const moneyFormatters = new Map<Currency, Intl.NumberFormat>()
+const defaultPlainFormatter = new Intl.NumberFormat("en-US", {
+  maximumFractionDigits: 2,
+})
+
+function getMoneyFormatter(currency: Currency): Intl.NumberFormat {
+  let formatter = moneyFormatters.get(currency)
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(CURRENCY_LOCALES[currency], {
+      style: "currency",
+      currency,
+      maximumFractionDigits: currency === "NPR" || currency === "INR" ? 0 : 2,
+    })
+    moneyFormatters.set(currency, formatter)
+  }
+  return formatter
+}
+
 export function convertCurrency(
   amount: number,
   from: Currency,
   to: Currency,
   rates: RateTable
 ): number {
-  if (from === to) return amount
-  return (amount / rates[from]) * rates[to]
+  if (from === to || !Number.isFinite(amount)) return amount
+  const fromRate = rates[from]
+  const toRate = rates[to]
+  if (
+    !Number.isFinite(fromRate) ||
+    fromRate <= 0 ||
+    !Number.isFinite(toRate) ||
+    toRate <= 0
+  ) {
+    return amount
+  }
+  return (amount / fromRate) * toRate
 }
 
 /**
@@ -59,12 +87,7 @@ export function formatMoney(
     context.display,
     context.rates
   )
-  return new Intl.NumberFormat(CURRENCY_LOCALES[context.display], {
-    style: "currency",
-    currency: context.display,
-    maximumFractionDigits:
-      context.display === "NPR" || context.display === "INR" ? 0 : 2,
-  }).format(converted)
+  return getMoneyFormatter(context.display).format(converted)
 }
 
 /**
@@ -75,9 +98,10 @@ export function formatMoney(
 export function formatPlain(
   value: number,
   context: MoneyContext,
-  options: Intl.NumberFormatOptions = { maximumFractionDigits: 2 }
+  options?: Intl.NumberFormatOptions
 ): string {
   if (context.privacy) return PRIVACY_MASK
+  if (!options) return defaultPlainFormatter.format(value)
   return new Intl.NumberFormat("en-US", options).format(value)
 }
 
@@ -92,7 +116,5 @@ export function formatCash(
   context: MoneyContext
 ): string {
   if (context.privacy) return PRIVACY_MASK
-  return `${currency} ${new Intl.NumberFormat("en-US", {
-    maximumFractionDigits: 2,
-  }).format(amount)}`
+  return `${currency} ${defaultPlainFormatter.format(amount)}`
 }

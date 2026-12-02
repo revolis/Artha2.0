@@ -201,6 +201,18 @@ export function OutlayFormDialog({
   const fileInputRef = React.useRef<HTMLInputElement>(null)
   const uploadedHere = React.useRef<string[]>([])
   const wasSaved = React.useRef(false)
+  const mountedRef = React.useRef(true)
+
+  React.useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      if (!wasSaved.current && uploadedHere.current.length > 0) {
+        void removeOutlayAttachmentObjects(uploadedHere.current)
+        uploadedHere.current = []
+      }
+    }
+  }, [])
 
   const parsedInitial = parsePositiveNumber(initialCostText)
   const parsedQty = parsePositiveNumber(quantityText)
@@ -280,23 +292,30 @@ export function OutlayFormDialog({
     for (const file of files) {
       try {
         const uploaded = await uploadOutlayAttachment(file)
+        if (!mountedRef.current) {
+          if (uploaded.path) void removeOutlayAttachmentObjects([uploaded.path])
+          continue
+        }
         added.push(uploaded)
         if (uploaded.path) uploadedHere.current.push(uploaded.path)
       } catch (err) {
-        setAttachError(
-          err instanceof Error
-            ? err.message
-            : "Could not upload that attachment."
-        )
+        if (mountedRef.current) {
+          setAttachError(
+            err instanceof Error
+              ? err.message
+              : "Could not upload that attachment."
+          )
+        }
       }
     }
+    if (!mountedRef.current) return
     setUploading(false)
     if (added.length === 0) return
 
     setAttachments((prev) => {
-      const byName = new Map(prev.map((item) => [item.name, item]))
-      for (const item of added) byName.set(item.name, item)
-      return [...byName.values()]
+      const byId = new Map(prev.map((item) => [item.id, item]))
+      for (const item of added) byId.set(item.id, item)
+      return [...byId.values()]
     })
   }
 
@@ -481,6 +500,7 @@ export function OutlayFormDialog({
                   <Select
                     items={CURRENCY_CODE_ITEMS}
                     value={currency}
+                    disabled={Boolean(outlay && outlay.events.length > 0)}
                     onValueChange={(v) => setCurrency(v as Currency)}
                   >
                     <SelectTrigger
@@ -499,6 +519,11 @@ export function OutlayFormDialog({
                       </SelectGroup>
                     </SelectContent>
                   </Select>
+                  {outlay && outlay.events.length > 0 ? (
+                    <FieldDescription>
+                      Locked once events are logged.
+                    </FieldDescription>
+                  ) : null}
                 </Field>
 
                 <Field>
@@ -549,6 +574,7 @@ export function OutlayFormDialog({
                   <Select
                     items={CURRENCY_OPTIONS}
                     value={currency}
+                    disabled={Boolean(outlay && outlay.events.length > 0)}
                     onValueChange={(v) => setCurrency(v as Currency)}
                   >
                     <SelectTrigger id="outlay-currency" className="w-full">
@@ -564,6 +590,11 @@ export function OutlayFormDialog({
                       </SelectGroup>
                     </SelectContent>
                   </Select>
+                  {outlay && outlay.events.length > 0 ? (
+                    <FieldDescription>
+                      Locked once events are logged.
+                    </FieldDescription>
+                  ) : null}
                 </Field>
 
                 <Field className="sm:col-span-2">

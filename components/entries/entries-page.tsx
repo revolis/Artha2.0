@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { usePathname, useRouter } from "next/navigation"
 import {
   ChevronDown,
   Copy,
@@ -62,7 +63,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { getEntryYear, getNetAmount } from "@/lib/mock-data"
+import { getEntryYear, getNetAmount } from "@/lib/entry-math"
 import { useMoney } from "@/lib/use-money"
 import { newId } from "@/lib/id"
 import { useEntryData } from "@/lib/use-entry-data"
@@ -288,6 +289,9 @@ export function EntriesPage() {
 
   const netTotal = filtered.reduce((sum, e) => sum + getNetAmount(e), 0)
 
+  const router = useRouter()
+  const pathname = usePathname()
+
   function clearFilters() {
     setSearch("")
     setTypeFilter("all")
@@ -297,6 +301,14 @@ export function EntriesPage() {
     setRange("all")
     setCustomFrom("")
     setCustomTo("")
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search)
+      if (params.has("q")) {
+        params.delete("q")
+        const qs = params.toString()
+        router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false })
+      }
+    }
   }
 
   function openCreate() {

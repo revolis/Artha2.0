@@ -224,6 +224,8 @@ export function AppSidebar({
                 <Link
                   key={key}
                   href={item.href}
+                  aria-label={expanded ? undefined : item.title}
+                  aria-current={isActive ? "page" : undefined}
                   ref={(node) => {
                     if (node) itemRefs.current.set(key, node)
                     else itemRefs.current.delete(key)
@@ -282,6 +284,7 @@ export function AppSidebar({
                       <Link
                         href={item.href}
                         aria-label={item.title}
+                        aria-current={isActive ? "page" : undefined}
                         className={cn(
                           "flex size-9 items-center justify-center rounded-xl transition-colors",
                           isActive

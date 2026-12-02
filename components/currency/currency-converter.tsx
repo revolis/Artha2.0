@@ -202,15 +202,36 @@ export function CurrencyConverter({ className }: { className?: string }) {
   const [useCustomRate, setUseCustomRate] = React.useState(false)
   const [customRate, setCustomRate] = React.useState("")
 
+  const samePair = from === to
   const liveRate = rateFor(rates, from, to)
   const parsedCustom = Number(customRate)
-  const customValid = useCustomRate && parsedCustom > 0
-  const rate = customValid ? parsedCustom : liveRate
+  const customValid =
+    !samePair &&
+    useCustomRate &&
+    Number.isFinite(parsedCustom) &&
+    parsedCustom > 0
+  const rate = samePair ? 1 : customValid ? parsedCustom : liveRate
 
   const parsedAmount = Number(amount.replace(/,/g, ""))
   const converted = Number.isFinite(parsedAmount) ? parsedAmount * rate : 0
 
   const age = daysSince(updatedAt)
+
+  function handleFromChange(next: Currency) {
+    setFrom(next)
+    if (next !== from) {
+      setUseCustomRate(false)
+      setCustomRate("")
+    }
+  }
+
+  function handleToChange(next: Currency) {
+    setTo(next)
+    if (next !== to) {
+      setUseCustomRate(false)
+      setCustomRate("")
+    }
+  }
 
   function swap() {
     setFrom(to)
@@ -221,7 +242,16 @@ export function CurrencyConverter({ className }: { className?: string }) {
     }
   }
 
-  const samePair = from === to
+  function seedCustomRate(r: number): string {
+    if (!Number.isFinite(r) || r <= 0) return ""
+    if (r < 1) {
+      return r
+        .toFixed(r < 0.01 ? 6 : 4)
+        .replace(/0+$/, "")
+        .replace(/\.$/, "")
+    }
+    return r.toFixed(2)
+  }
 
   return (
     <Card size="sm" className={className}>
@@ -268,7 +298,7 @@ export function CurrencyConverter({ className }: { className?: string }) {
             id="convert-from"
             label="Amount to convert"
             value={from}
-            onValueChange={setFrom}
+            onValueChange={handleFromChange}
             amount={amount}
             onAmountChange={setAmount}
           />
@@ -293,7 +323,7 @@ export function CurrencyConverter({ className }: { className?: string }) {
             id="convert-to"
             label="Converted amount"
             value={to}
-            onValueChange={setTo}
+            onValueChange={handleToChange}
             amount={formatAmountNumber(converted)}
             readOnly
           />
@@ -304,15 +334,16 @@ export function CurrencyConverter({ className }: { className?: string }) {
           <button
             type="button"
             role="switch"
-            aria-checked={useCustomRate}
+            aria-checked={useCustomRate && !samePair}
+            disabled={samePair}
             onClick={() => {
               const next = !useCustomRate
               setUseCustomRate(next)
-              if (next && !customRate) setCustomRate(liveRate.toFixed(2))
+              if (next && !customRate) setCustomRate(seedCustomRate(liveRate))
             }}
             className={cn(
-              "flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
-              useCustomRate
+              "flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors disabled:pointer-events-none disabled:opacity-50",
+              useCustomRate && !samePair
                 ? "border-transparent bg-primary text-primary-foreground"
                 : "text-muted-foreground hover:text-foreground"
             )}
@@ -321,7 +352,7 @@ export function CurrencyConverter({ className }: { className?: string }) {
             Custom rate
           </button>
 
-          {useCustomRate ? (
+          {useCustomRate && !samePair ? (
             <div className="flex flex-1 items-center gap-1.5 text-xs text-muted-foreground">
               <span className="shrink-0">1 {from} =</span>
               <Input

@@ -27,16 +27,21 @@ export type ResizeOptions = SquareOptions | FitOptions
 
 function loadImage(file: File): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onerror = () => reject(new Error(`Could not read ${file.name}.`))
-    reader.onload = () => {
-      const image = new window.Image()
-      image.onerror = () =>
-        reject(new Error(`${file.name} isn't a readable image.`))
-      image.onload = () => resolve(image)
-      image.src = String(reader.result)
+    const objectUrl = URL.createObjectURL(file)
+    const image = new window.Image()
+    image.onerror = () => {
+      URL.revokeObjectURL(objectUrl)
+      reject(new Error(`${file.name} isn't a readable image.`))
     }
-    reader.readAsDataURL(file)
+    image.onload = () => {
+      URL.revokeObjectURL(objectUrl)
+      if (image.width <= 0 || image.height <= 0) {
+        reject(new Error(`${file.name} has invalid image dimensions.`))
+        return
+      }
+      resolve(image)
+    }
+    image.src = objectUrl
   })
 }
 
@@ -56,6 +61,8 @@ export async function resizeToJpeg(
     canvas.height = options.size
     const context = canvas.getContext("2d")
     if (!context) throw new Error("Could not process that image.")
+    context.fillStyle = "#ffffff"
+    context.fillRect(0, 0, canvas.width, canvas.height)
     context.drawImage(
       image,
       (image.width - edge) / 2,
@@ -72,10 +79,12 @@ export async function resizeToJpeg(
       1,
       options.maxEdge / Math.max(image.width, image.height)
     )
-    canvas.width = Math.round(image.width * scale)
-    canvas.height = Math.round(image.height * scale)
+    canvas.width = Math.max(1, Math.round(image.width * scale))
+    canvas.height = Math.max(1, Math.round(image.height * scale))
     const context = canvas.getContext("2d")
     if (!context) throw new Error("Could not process that image.")
+    context.fillStyle = "#ffffff"
+    context.fillRect(0, 0, canvas.width, canvas.height)
     context.drawImage(image, 0, 0, canvas.width, canvas.height)
   }
 

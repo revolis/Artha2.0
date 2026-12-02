@@ -20,6 +20,7 @@ const PARAM = "year"
 
 let cache = CURRENT_YEAR
 let readUrlYet = false
+let listeningPopstate = false
 const listeners = new Set<() => void>()
 
 function publish() {
@@ -35,6 +36,14 @@ function fromUrl(): number | null {
   return Number.isInteger(year) && year >= 2000 && year <= 2100 ? year : null
 }
 
+function syncFromUrl() {
+  const urlYear = fromUrl()
+  if (urlYear !== null && urlYear !== cache) {
+    cache = urlYear
+    publish()
+  }
+}
+
 function writeUrl(year: number) {
   if (typeof window === "undefined") return
   const url = new URL(window.location.href)
@@ -47,6 +56,11 @@ function writeUrl(year: number) {
 
 function subscribe(onChange: () => void) {
   listeners.add(onChange)
+
+  if (typeof window !== "undefined" && !listeningPopstate) {
+    listeningPopstate = true
+    window.addEventListener("popstate", syncFromUrl)
+  }
 
   // Adopt the year in the address bar on the first subscription, after
   // hydration — never during it, or the server and client would disagree
@@ -96,8 +110,15 @@ export function useSelectedYear(): [number, (year: number) => void] {
     getServerSnapshot
   )
 
-  // Arriving on a page keeps the address bar honest about which year it shows.
+  // Wait until any initial ?year= adoption settles before mirroring back into
+  // the address bar so a cold load of /entries?year=2025 never briefly strips it.
   React.useEffect(() => {
+    const urlYear = fromUrl()
+    if (urlYear !== null && urlYear !== cache) {
+      cache = urlYear
+      publish()
+      return
+    }
     writeUrl(year)
   }, [year])
 

@@ -11,6 +11,7 @@
 // mailed by the auth server and verified there, which is the only place a
 // check like this means anything.
 
+import { isDemoUserId } from "@/lib/demo"
 import { createClient } from "@/lib/supabase/client"
 import { patchSettingsCache } from "@/lib/use-settings"
 
@@ -37,6 +38,9 @@ function friendly(message: string): string {
 async function currentEmail(): Promise<string> {
   const supabase = createClient()
   const { data } = await supabase.auth.getUser()
+  if (isDemoUserId(data.user?.id)) {
+    throw new Error("Demo account credentials cannot be modified.")
+  }
   const email = data.user?.email
   if (!email) throw new Error("Sign in again to change your password.")
   return email
@@ -119,6 +123,10 @@ export async function changePassword(
  */
 export async function requestEmailChange(newEmail: string): Promise<void> {
   const supabase = createClient()
+  const { data } = await supabase.auth.getUser()
+  if (isDemoUserId(data.user?.id)) {
+    throw new Error("Demo account credentials cannot be modified.")
+  }
   const { error } = await supabase.auth.updateUser({ email: newEmail.trim() })
   if (error) throw new Error(friendly(error.message))
 }

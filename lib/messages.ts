@@ -7,6 +7,7 @@
 // key, and emailing a message needs the mail provider's key. Neither belongs
 // in a bundle anyone can read.
 
+import { isDemoUserId } from "@/lib/demo"
 import { createClient } from "@/lib/supabase/client"
 
 export type MessageSource = "contact" | "feedback"
@@ -52,6 +53,10 @@ export async function sendMessage(draft: MessageDraft): Promise<MessageResult> {
  */
 export async function deleteAccount(): Promise<void> {
   const supabase = createClient()
+  const { data: auth } = await supabase.auth.getUser()
+  if (isDemoUserId(auth.user?.id)) {
+    throw new Error("The public demo account cannot be deleted.")
+  }
   const { data, error } = await supabase.functions.invoke("delete-account", {
     body: {},
   })

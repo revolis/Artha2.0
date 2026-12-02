@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server"
 
+import { sanitizeNext } from "@/lib/links"
 import { createClient } from "@/lib/supabase/server"
 
 /**
@@ -9,19 +10,17 @@ import { createClient } from "@/lib/supabase/server"
 export async function GET(request: NextRequest) {
   const { searchParams, origin } = new URL(request.url)
   const code = searchParams.get("code")
-  const next = searchParams.get("next") ?? "/dashboard"
-
   // Only ever redirect within this site — `next` arrives from the query string
-  // and an absolute URL there would be an open redirect.
-  const destination = next.startsWith("/") ? next : "/dashboard"
+  // and must pass strict same-origin validation.
+  const destination = sanitizeNext(searchParams.get("next"))
 
   if (code) {
     const supabase = await createClient()
     const { error } = await supabase.auth.exchangeCodeForSession(code)
     if (!error) {
-      return NextResponse.redirect(`${origin}${destination}`)
+      return NextResponse.redirect(new URL(destination, origin))
     }
   }
 
-  return NextResponse.redirect(`${origin}/login?error=callback`)
+  return NextResponse.redirect(new URL("/login?error=callback", origin))
 }

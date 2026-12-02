@@ -45,15 +45,15 @@ const STAGGER_S = 0.045 // per-digit clear offset
 const FILL_S = 0.055 // per-cell success cascade offset
 
 const OTP_VARS = {
-  "--otp-cell-w": "2.75rem",
-  "--otp-cell-h": "3.25rem",
-  "--otp-gap": "0.5rem",
+  "--otp-cell-w": "clamp(2.15rem, 11vw, 2.75rem)",
+  "--otp-cell-h": "clamp(2.75rem, 13vw, 3.25rem)",
+  "--otp-gap": "clamp(0.25rem, 1.5vw, 0.5rem)",
 } as CSSProperties
 
 export interface OtpInputState {
   length: number
   caret: { start: number; end: number }
-  state: "idle" | "success" | "error"
+  state: "idle" | "verifying" | "success" | "error"
   attempts: number
   focused: boolean
 }
@@ -82,12 +82,20 @@ export default function OtpInput({
   const [value, setValue] = useState("")
   const [sel, setSel] = useState({ start: 0, end: 0 })
   const [focused, setFocused] = useState(false)
-  const [state, setState] = useState<"idle" | "success" | "error">("idle")
+  const [state, setState] = useState<
+    "idle" | "verifying" | "success" | "error"
+  >("idle")
   const [attempts, setAttempts] = useState(0)
 
   const inputRef = useRef<HTMLInputElement>(null)
   const errorTimerRef = useRef<number>(0)
   const verifyRef = useRef(verify)
+  const stateRef = useRef<"idle" | "verifying" | "success" | "error">("idle")
+
+  function setPhase(next: "idle" | "verifying" | "success" | "error") {
+    stateRef.current = next
+    setState(next)
+  }
 
   useEffect(() => {
     verifyRef.current = verify
@@ -136,10 +144,14 @@ export default function OtpInput({
 
   // A full code in → verify. A beat of delay so the last digit is seen landing
   // before the row answers; the check itself may be async (your API).
+  // Transitioning `idle -> verifying` locks the input read-only without
+  // re-triggering or cancelling this effect.
   useEffect(() => {
-    if (state !== "idle" || value.length !== length) return undefined
+    if (stateRef.current !== "idle" || value.length !== length) return undefined
     let cancelled = false
     const timer = window.setTimeout(async () => {
+      if (cancelled || stateRef.current !== "idle") return
+      setPhase("verifying")
       let ok: boolean
       try {
         const check = verifyRef.current
@@ -150,15 +162,15 @@ export default function OtpInput({
       if (cancelled) return
       setAttempts((n) => n + 1)
       if (ok) {
-        setState("success")
+        setPhase("success")
       } else {
-        setState("error")
+        setPhase("error")
         // Shake, then the digits drop out one by one, then the field clears
         // and the caret comes back for another try.
         errorTimerRef.current = window.setTimeout(
           () => {
             setValue("")
-            setState("idle")
+            setPhase("idle")
             const el = inputRef.current
             if (el && document.activeElement === el) {
               el.setSelectionRange(0, 0)
@@ -175,14 +187,14 @@ export default function OtpInput({
       cancelled = true
       clearTimeout(timer)
     }
-  }, [value, state, code, length])
+  }, [value, code, length])
 
   // Simulated autofill (e.g. demo presets) - through the same normalize +
   // verify path a real autofill would take.
   useEffect(() => {
     if (!prefill) return
     clearTimeout(errorTimerRef.current)
-    setState("idle")
+    setPhase("idle")
     setValue(String(prefill.code).replace(/\D/g, "").slice(0, length))
     setSel({ start: length, end: length })
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -191,7 +203,7 @@ export default function OtpInput({
   function reset() {
     clearTimeout(errorTimerRef.current)
     setValue("")
-    setState("idle")
+    setPhase("idle")
     setAttempts(0)
     const el = inputRef.current
     el?.focus({ preventScroll: true })
@@ -392,11 +404,13 @@ export default function OtpInput({
           >
             {state === "success"
               ? "Verified"
-              : state === "error"
-                ? "Wrong code"
-                : mask
-                  ? "Digits are masked"
-                  : " "}
+              : state === "verifying"
+                ? "Checking…"
+                : state === "error"
+                  ? "Wrong code"
+                  : mask
+                    ? "Digits are masked"
+                    : " "}
           </span>
           {state === "success" && !verify && (
             <motion.button

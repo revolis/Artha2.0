@@ -44,6 +44,12 @@ function escapeHtml(value: string): string {
     .replace(/"/g, "&quot;")
 }
 
+function sanitizeHeader(value: string): string {
+  return value.replace(/[\r\n]+/g, " ").trim()
+}
+
+const RESEND_TIMEOUT_MS = 10_000
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors })
   if (req.method !== "POST") return json({ error: "Use POST." }, 405)
@@ -56,12 +62,11 @@ Deno.serve(async (req) => {
   }
 
   const source = String(payload.source ?? "")
-  const topic = String(payload.topic ?? "").slice(0, 40)
-  const replyTo = String(payload.replyTo ?? "")
-    .trim()
+  const topic = sanitizeHeader(String(payload.topic ?? "")).slice(0, 40)
+  const replyTo = sanitizeHeader(String(payload.replyTo ?? ""))
     .toLowerCase()
     .slice(0, 200)
-  const subject = String(payload.subject ?? "").slice(0, 200)
+  const subject = sanitizeHeader(String(payload.subject ?? "")).slice(0, 200)
   const body = String(payload.body ?? "")
     .trim()
     .slice(0, 5000)
@@ -92,11 +97,22 @@ Deno.serve(async (req) => {
 
   const anHourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString()
 
-  const { count: fromThisAddress } = await admin
+  const { count: fromThisAddress, error: perAddrErr } = await admin
     .from("messages")
     .select("id", { count: "exact", head: true })
     .eq("reply_to", replyTo)
     .gte("created_at", anHourAgo)
+
+  if (perAddrErr) {
+    console.error(
+      "send-message: per-address rate-limit check failed:",
+      perAddrErr
+    )
+    return json(
+      { error: "Service temporarily unavailable. Try again shortly." },
+      503
+    )
+  }
 
   if ((fromThisAddress ?? 0) >= PER_HOUR_PER_ADDRESS) {
     return json(
@@ -105,10 +121,18 @@ Deno.serve(async (req) => {
     )
   }
 
-  const { count: overall } = await admin
+  const { count: overall, error: overallErr } = await admin
     .from("messages")
     .select("id", { count: "exact", head: true })
     .gte("created_at", anHourAgo)
+
+  if (overallErr) {
+    console.error("send-message: global rate-limit check failed:", overallErr)
+    return json(
+      { error: "Service temporarily unavailable. Try again shortly." },
+      503
+    )
+  }
 
   if ((overall ?? 0) >= PER_HOUR_TOTAL) {
     return json(
@@ -154,7 +178,9 @@ Deno.serve(async (req) => {
         from,
         to: [to],
         reply_to: replyTo,
-        subject: `[Artha ${heading}] ${subject || topic || "New message"}`,
+        subject: sanitizeHeader(
+          `[Artha ${heading}] ${subject || topic || "New message"}`
+        ),
         html: `<div style="font-family:ui-sans-serif,system-ui,sans-serif;font-size:15px;line-height:1.6;color:#111">
 <p style="margin:0 0 12px"><strong>${heading}</strong> &middot; ${escapeHtml(topic || "other")}</p>
 <p style="margin:0 0 12px">From <a href="mailto:${escapeHtml(replyTo)}">${escapeHtml(replyTo)}</a>${userId ? " (signed in)" : " (not signed in)"}</p>
@@ -163,6 +189,7 @@ ${subject ? `<p style="margin:0 0 12px"><strong>${escapeHtml(subject)}</strong><
 <p style="margin:0;color:#888;font-size:12px">Reply to this email and it goes straight back to them.</p>
 </div>`,
       }),
+      signal: AbortSignal.timeout(RESEND_TIMEOUT_MS),
     })
 
     if (!res.ok) {
@@ -185,10 +212,13 @@ ${subject ? `<p style="margin:0 0 12px"><strong>${escapeHtml(subject)}</strong><
     })
   }
 
-  await admin
+  const { error: markErr } = await admin
     .from("messages")
     .update({ emailed_at: new Date().toISOString() })
     .eq("id", saved.id)
+  if (markErr) {
+    console.error("send-message: failed to stamp emailed_at:", markErr)
+  }
 
   return json({ saved: true, emailed: true })
 })

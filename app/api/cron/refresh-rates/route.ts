@@ -16,20 +16,32 @@
 // triggers an idempotent refresh of a public exchange rate, and the function
 // behind it refuses to re-fetch within the hour.
 
-import { NextResponse } from "next/server"
+import { NextResponse, type NextRequest } from "next/server"
 
 // Never prerendered or cached — a cached response would mean the database was
 // never actually touched, which is the entire point of the exercise.
 export const dynamic = "force-dynamic"
 export const revalidate = 0
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  // Enforce CRON_SECRET whenever configured in the deployment environment.
+  const cronSecret = process.env.CRON_SECRET
+  if (cronSecret) {
+    const auth = request.headers.get("authorization")
+    if (auth !== `Bearer ${cronSecret}`) {
+      return NextResponse.json(
+        { ok: false, error: "Unauthorized." },
+        { status: 401 }
+      )
+    }
+  }
+
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL
   const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
 
   if (!url || !key) {
     return NextResponse.json(
-      { ok: false, error: "Supabase environment variables are not set." },
+      { ok: false, error: "Service configuration unavailable." },
       { status: 500 }
     )
   }
@@ -40,6 +52,7 @@ export async function GET() {
       headers: { "Content-Type": "application/json", apikey: key },
       body: "{}",
       cache: "no-store",
+      signal: AbortSignal.timeout(10_000),
     })
 
     const body = await response.json().catch(() => ({}))
@@ -49,11 +62,9 @@ export async function GET() {
       { status: response.ok ? 200 : 502 }
     )
   } catch (cause) {
+    console.error("cron/refresh-rates: upstream fetch failed:", cause)
     return NextResponse.json(
-      {
-        ok: false,
-        error: cause instanceof Error ? cause.message : String(cause),
-      },
+      { ok: false, error: "Could not reach rate refresh service." },
       { status: 502 }
     )
   }

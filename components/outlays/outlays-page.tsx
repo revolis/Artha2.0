@@ -88,7 +88,6 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { newId } from "@/lib/id"
 import {
-  addDaysIso,
   formatNativeMoney,
   formatShortDate,
   localIsoDay,
@@ -96,9 +95,12 @@ import {
 } from "@/lib/loans"
 import { PRIVACY_MASK } from "@/lib/money"
 import {
+  addMonthsIso,
+  addYearsIso,
   computeCategoryRoi,
   computeSubscriptionBurn,
   getOutlayMetrics,
+  getOutlayRenewalCost,
   outlaysToCSV,
   type OutlayMetrics,
 } from "@/lib/outlays"
@@ -209,17 +211,6 @@ function buildMonthlyRoiSparkline(
         : 0
     return { date: new Date(y, m - 1, 1), value: roi }
   })
-}
-
-function perCycleRenewalCost(outlay: Outlay): number {
-  let latestCost: Outlay["events"][number] | undefined
-  for (const ev of outlay.events) {
-    if (ev.kind !== "cost") continue
-    if (!latestCost || ev.occurredAt.localeCompare(latestCost.occurredAt) > 0) {
-      latestCost = ev
-    }
-  }
-  return round2(latestCost ? latestCost.amount : outlay.initialCost)
 }
 
 function shortAxisLabel(name: string, used: Set<string>): string {
@@ -349,6 +340,7 @@ export function OutlaysPage() {
     }
 
     const netUsd = round2(returnedUsd - investedUsd)
+    const isPureUpside = investedUsd === 0 && returnedUsd > 0
     const portfolioRoiPct =
       investedUsd > 0 ? round2((netUsd / investedUsd) * 100) : 0
     const portfolioMultiple =
@@ -367,7 +359,7 @@ export function OutlaysPage() {
     const roiSeries = buildMonthlyRoiSparkline(outlays, toUsd)
     const burnSeries = buildMonthlySparkline(outlays, (o) => {
       if (o.status === "written_off" || o.status === "completed") return 0
-      const cycleCost = perCycleRenewalCost(o)
+      const cycleCost = getOutlayRenewalCost(o)
       if (o.billingCycle === "monthly") return toUsd(cycleCost, o.currency)
       if (o.billingCycle === "yearly") return toUsd(cycleCost / 12, o.currency)
       return 0
@@ -377,6 +369,7 @@ export function OutlaysPage() {
       investedUsd: round2(investedUsd),
       returnedUsd: round2(returnedUsd),
       netUsd,
+      isPureUpside,
       portfolioRoiPct,
       portfolioMultiple,
       profitableCount,
@@ -460,6 +453,9 @@ export function OutlaysPage() {
 
     return list.sort((a, b) => {
       if (sortBy === "roi") {
+        if (b.metrics.isPureUpside !== a.metrics.isPureUpside) {
+          return Number(b.metrics.isPureUpside) - Number(a.metrics.isPureUpside)
+        }
         if (b.metrics.roiPct !== a.metrics.roiPct) {
           return b.metrics.roiPct - a.metrics.roiPct
         }
@@ -467,6 +463,9 @@ export function OutlaysPage() {
       }
       if (sortBy === "net") {
         if (b.netUsd !== a.netUsd) return b.netUsd - a.netUsd
+        if (b.metrics.isPureUpside !== a.metrics.isPureUpside) {
+          return Number(b.metrics.isPureUpside) - Number(a.metrics.isPureUpside)
+        }
         return b.metrics.roiPct - a.metrics.roiPct
       }
       if (sortBy === "invested") {
@@ -506,6 +505,9 @@ export function OutlaysPage() {
       .filter((item) => item.metrics.netProfit > 0)
       .sort((a, b) => {
         if (b.netUsd !== a.netUsd) return b.netUsd - a.netUsd
+        if (b.metrics.isPureUpside !== a.metrics.isPureUpside) {
+          return Number(b.metrics.isPureUpside) - Number(a.metrics.isPureUpside)
+        }
         return b.metrics.roiPct - a.metrics.roiPct
       })
       .slice(0, 5)
@@ -601,9 +603,9 @@ export function OutlaysPage() {
       nextRenewalDate = undefined
     } else if (nextRenewalDate && nextRenewalDate < today) {
       if (outlay.billingCycle === "monthly") {
-        nextRenewalDate = addDaysIso(today, 30)
+        nextRenewalDate = addMonthsIso(today, 1)
       } else if (outlay.billingCycle === "yearly") {
-        nextRenewalDate = addDaysIso(today, 365)
+        nextRenewalDate = addYearsIso(today, 1)
       } else {
         nextRenewalDate = undefined
       }
@@ -621,7 +623,10 @@ export function OutlaysPage() {
   }
 
   function handleQuickRenewal(outlay: Outlay, renewalCost: number) {
-    if (renewalCost > 0) {
+    if (
+      renewalCost > 0 &&
+      (outlay.billingCycle === "monthly" || outlay.billingCycle === "yearly")
+    ) {
       logRenewal(outlay.id, renewalCost)
     } else {
       openEventDialog(outlay, "cost")
@@ -817,11 +822,14 @@ export function OutlaysPage() {
           restLabel={
             privacyMode
               ? "% ROI"
-              : `% ROI · ${kpis.portfolioMultiple.toFixed(2)}x`
+              : kpis.isPureUpside
+                ? "Pure Upside"
+                : `% ROI · ${kpis.portfolioMultiple.toFixed(2)}x`
           }
           trend={kpis.series.roi.trend}
           color="var(--chart-5)"
           gradientId="outlays-roi"
+          maskable
           formatOptions={{ maximumFractionDigits: 1, style: "decimal" }}
         />
         <StatCard
@@ -1655,7 +1663,7 @@ export function OutlaysPage() {
                               <TableCell
                                 className={cn(
                                   "text-right font-medium tabular-nums",
-                                  row.roiPct > 0
+                                  row.isPureUpside || row.roiPct > 0
                                     ? "text-success"
                                     : row.roiPct < 0
                                       ? "text-destructive"
@@ -1664,12 +1672,16 @@ export function OutlaysPage() {
                               >
                                 {privacyMode
                                   ? PRIVACY_MASK
-                                  : `${row.roiPct > 0 ? "+" : ""}${row.roiPct.toFixed(1)}%`}
+                                  : row.isPureUpside
+                                    ? "Pure Upside"
+                                    : `${row.roiPct > 0 ? "+" : ""}${row.roiPct.toFixed(1)}%`}
                               </TableCell>
                               <TableCell className="text-right tabular-nums">
                                 {privacyMode
                                   ? PRIVACY_MASK
-                                  : `${row.multiple.toFixed(2)}x`}
+                                  : row.isPureUpside
+                                    ? "—"
+                                    : `${row.multiple.toFixed(2)}x`}
                               </TableCell>
                             </TableRow>
                           )
@@ -1861,7 +1873,7 @@ export function OutlaysPage() {
                 </TableHeader>
                 <TableBody>
                   {recurringOutlays.map(({ outlay, metrics }) => {
-                    const renewalCost = perCycleRenewalCost(outlay)
+                    const renewalCost = getOutlayRenewalCost(outlay)
                     const isStopped =
                       outlay.status === "written_off" ||
                       outlay.status === "completed"

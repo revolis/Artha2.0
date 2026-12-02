@@ -25,7 +25,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-import { getNetAmount } from "@/lib/mock-data"
+import { getNetAmount } from "@/lib/entry-math"
 import { useMoney } from "@/lib/use-money"
 import { StatCard } from "@/components/stats/stat-card"
 import { ChartValueHelp } from "@/components/portfolio/value-help"

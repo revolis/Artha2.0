@@ -7,6 +7,7 @@
 // exactly this swap.
 
 import { clearAllData } from "@/lib/data/clear"
+import { isDemoUserId } from "@/lib/demo"
 import { createClient, registerAuthReset } from "@/lib/supabase/client"
 import { patchSettingsCache } from "@/lib/use-settings"
 
@@ -29,7 +30,7 @@ function friendly(message: string): string {
   if (/invalid login credentials/i.test(message)) {
     return "That email and password do not match an account."
   }
-  if (/expired|invalid/i.test(message)) {
+  if (/otp|token|code/i.test(message) && /expired|invalid/i.test(message)) {
     return "That code has expired. Send a new one."
   }
   return message
@@ -98,6 +99,10 @@ export async function verifyOtp(
 /** Sets the password on the session that verifying the code just created. */
 export async function setPassword(password: string): Promise<void> {
   const supabase = createClient()
+  const { data: current } = await supabase.auth.getUser()
+  if (isDemoUserId(current.user?.id)) {
+    throw new Error("Demo account credentials cannot be modified.")
+  }
   const { error } = await supabase.auth.updateUser({ password })
   if (error) throw new Error(friendly(error.message))
   // The account now has a password, whatever it was created with.

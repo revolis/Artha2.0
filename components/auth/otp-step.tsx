@@ -32,6 +32,7 @@ export function OtpStep({
 }) {
   const [secondsLeft, setSecondsLeft] = React.useState(RESEND_SECONDS)
   const [resending, setResending] = React.useState(false)
+  const [locked, setLocked] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
   const verifiedTimerRef = React.useRef<number | null>(null)
   const activeRef = React.useRef(true)
@@ -64,6 +65,8 @@ export function OtpStep({
 
   const verify = React.useCallback(
     async (value: string) => {
+      setError(null)
+      setLocked(true)
       try {
         const ok = await verifyOtp(value, email, { purpose })
         if (!activeRef.current) return false
@@ -74,10 +77,13 @@ export function OtpStep({
             verifiedTimerRef.current = null
             if (activeRef.current) onVerifiedRef.current()
           }, 700)
+          return true
         }
-        return ok
+        setLocked(false)
+        return false
       } catch (cause) {
         if (activeRef.current) {
+          setLocked(false)
           setError(
             cause instanceof Error ? cause.message : "Something went wrong."
           )
@@ -89,6 +95,7 @@ export function OtpStep({
   )
 
   function handleBack() {
+    if (locked) return
     activeRef.current = false
     clearVerifiedTimer()
     onBack()
@@ -125,12 +132,17 @@ export function OtpStep({
         <Button
           variant="ghost"
           size="sm"
-          disabled={secondsLeft > 0 || resending}
+          disabled={secondsLeft > 0 || resending || locked}
           onClick={resend}
         >
           {secondsLeft > 0 ? `Resend code in ${secondsLeft}s` : "Resend code"}
         </Button>
-        <Button variant="ghost" size="sm" onClick={handleBack}>
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={locked}
+          onClick={handleBack}
+        >
           Use a different address
         </Button>
       </div>

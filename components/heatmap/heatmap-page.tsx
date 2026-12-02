@@ -12,7 +12,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { getEntryYear } from "@/lib/mock-data"
+import { getEntryYear } from "@/lib/entry-math"
 import { useSettings } from "@/lib/use-settings"
 import { useEntryData } from "@/lib/use-entry-data"
 import { CURRENT_YEAR, useSelectedYear } from "@/lib/use-selected-year"

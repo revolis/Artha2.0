@@ -76,6 +76,7 @@ function nowLocal(): string {
 
 interface EntryFormDialogProps {
   entry: Entry | null // null = create mode
+  defaultType?: EntryType
   open: boolean
   onOpenChange: (open: boolean) => void
   sources: Source[]
@@ -90,6 +91,7 @@ type Managing = { kind: ManageKind; mode: "edit" | "delete"; name: string }
 
 export function EntryFormDialog({
   entry,
+  defaultType = "profit",
   open,
   onOpenChange,
   sources,
@@ -116,7 +118,7 @@ export function EntryFormDialog({
   const [draftPlatform, setDraftPlatform] = React.useState("")
   const [draftCampaign, setDraftCampaign] = React.useState("")
   const [datetime, setDatetime] = React.useState(entry?.datetime ?? nowLocal())
-  const [type, setType] = React.useState<EntryType>(entry?.type ?? "profit")
+  const [type, setType] = React.useState<EntryType>(entry?.type ?? defaultType)
   const [category, setCategory] = React.useState<string | null>(
     entry?.category ?? null
   )
@@ -155,6 +157,18 @@ export function EntryFormDialog({
   // the bucket fills with pictures no entry points at.
   const uploadedHere = React.useRef<string[]>([])
   const wasSaved = React.useRef(false)
+  const mountedRef = React.useRef(true)
+
+  React.useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      if (!wasSaved.current && uploadedHere.current.length > 0) {
+        void removeAttachmentObjects(uploadedHere.current)
+        uploadedHere.current = []
+      }
+    }
+  }, [])
 
   const existingSource = sourceName
     ? sources.find((s) => s.name.toLowerCase() === sourceName.toLowerCase())
@@ -164,8 +178,14 @@ export function EntryFormDialog({
   const amount = Number(amountText.replace(/[^0-9.]/g, ""))
   const isP2P = type === "p2p"
   const rate = Number(rateText.replace(/[^0-9.]/g, ""))
-  const cashAmount = amount > 0 && rate > 0 ? amount * rate : 0
-  const canSave = amount > 0 && !!datetime && (!isP2P || rate > 0)
+  const validAmount = Number.isFinite(amount) && amount > 0
+  const validRate = Number.isFinite(rate) && rate > 0
+  const cashAmount = validAmount && validRate ? amount * rate : 0
+  const canSave =
+    validAmount && !!datetime && (!isP2P || validRate) && !uploading
+
+  const attachmentKey = (item: EntryAttachment) =>
+    item.id ?? item.path ?? item.name
 
   async function handleAttach(event: React.ChangeEvent<HTMLInputElement>) {
     const files = Array.from(event.target.files ?? [])
@@ -178,29 +198,40 @@ export function EntryFormDialog({
     for (const file of files) {
       try {
         const attachment = await uploadAttachment(file)
+        if (!mountedRef.current) {
+          if (attachment.path) void removeAttachmentObjects([attachment.path])
+          continue
+        }
         added.push(attachment)
         if (attachment.path) uploadedHere.current.push(attachment.path)
       } catch (error) {
-        setAttachError(
-          error instanceof Error
-            ? error.message
-            : "Could not attach that image."
-        )
+        if (mountedRef.current) {
+          setAttachError(
+            error instanceof Error
+              ? error.message
+              : "Could not attach that image."
+          )
+        }
       }
     }
+    if (!mountedRef.current) return
     setUploading(false)
     if (added.length === 0) return
 
-    // Keyed by name, so re-picking the same file replaces rather than doubles.
+    // Keyed by unique id/path so two phone photos both named "image.jpg" are
+    // both preserved instead of silently overwriting and leaking the first.
     setAttachments((prev) => {
-      const byName = new Map(prev.map((item) => [item.name, item]))
-      for (const item of added) byName.set(item.name, item)
-      return [...byName.values()]
+      const byKey = new Map(prev.map((item) => [attachmentKey(item), item]))
+      for (const item of added) byKey.set(attachmentKey(item), item)
+      return [...byKey.values()]
     })
   }
 
   function handleRemoveAttachment(target: EntryAttachment) {
-    setAttachments((prev) => prev.filter((item) => item.name !== target.name))
+    const targetKey = attachmentKey(target)
+    setAttachments((prev) =>
+      prev.filter((item) => attachmentKey(item) !== targetKey)
+    )
 
     // Only delete the picture now if it was uploaded in this sitting and so
     // has never belonged to a saved entry. One that came with the entry stays
@@ -684,7 +715,7 @@ export function EntryFormDialog({
               <div className="flex flex-wrap gap-2">
                 {attachments.map((item) => (
                   <div
-                    key={item.name}
+                    key={attachmentKey(item)}
                     className="group relative size-16 overflow-hidden rounded-lg border bg-muted/40"
                   >
                     <AttachmentImage

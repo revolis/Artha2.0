@@ -1,7 +1,7 @@
 // Portfolio math: how entries move your USD balance, plus the summary,
 // ranking, and insight numbers shown on the Portfolio page.
 
-import { getEntryYear, getNetAmount } from "@/lib/mock-data"
+import { getEntryYear, getNetAmount } from "@/lib/entry-math"
 import type { Entry } from "@/lib/types"
 
 // How much an entry changes the USD portfolio.
@@ -228,11 +228,14 @@ export function getContributors(
   entries: Entry[],
   year: number,
   kind: ContributorKind,
-  keyOf: (entry: Entry) => string | undefined
+  keyOf: (entry: Entry) => string | undefined,
+  now = new Date()
 ): Contributor[] {
+  const cutoff = toIso(periodEnd(year, now))
   const map = new Map<string, Contributor>()
   for (const entry of entries) {
     if (getEntryYear(entry) !== year) continue
+    if (entry.datetime.slice(0, 10) > cutoff) continue
     if (entry.type === "p2p" || entry.type === "transfer") continue
     const name = keyOf(entry)
     if (!name) continue

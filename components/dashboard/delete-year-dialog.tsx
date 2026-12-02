@@ -109,7 +109,8 @@ export function DeleteYearDialog({
         </div>
 
         <DialogFooter className="flex-col gap-2 sm:flex-col">
-          {/* Hold rather than click: a single misclick shouldn't wipe a year. */}
+          {/* Hold rather than click: a single misclick shouldn't wipe a year.
+              Keyboard users can hold Enter or Space on the focused button. */}
           <button
             type="button"
             disabled={year === null}
@@ -117,10 +118,22 @@ export function DeleteYearDialog({
             onPointerUp={stopHold}
             onPointerLeave={stopHold}
             onPointerCancel={stopHold}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault()
+                if (!event.repeat) startHold()
+              }
+            }}
+            onKeyUp={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                stopHold()
+              }
+            }}
+            onBlur={stopHold}
             className={cn(
               "relative w-full overflow-hidden rounded-full border border-destructive/40 px-4 py-2.5",
               "text-sm font-medium text-destructive transition-colors select-none",
-              "hover:bg-destructive/5 disabled:pointer-events-none disabled:opacity-50"
+              "hover:bg-destructive/5 focus-visible:ring-2 focus-visible:ring-destructive/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
             )}
           >
             <span

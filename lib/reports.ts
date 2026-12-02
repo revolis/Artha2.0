@@ -2,7 +2,7 @@
 // in CSV, JSON, or print-ready HTML (which the browser saves as PDF).
 
 import { entryTypeLabels } from "@/components/entries/entry-form-dialog"
-import { getNetAmount } from "@/lib/mock-data"
+import { getNetAmount } from "@/lib/entry-math"
 import { SITE } from "@/lib/site"
 import type { Currency, Entry, Source } from "@/lib/types"
 
@@ -345,7 +345,7 @@ export function downloadFile(
   document.body.appendChild(link)
   link.click()
   link.remove()
-  URL.revokeObjectURL(url)
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 // Reads the logo as a data URL so it is guaranteed to be present in the
@@ -366,9 +366,13 @@ export async function loadLogoDataUrl(): Promise<string | null> {
   }
 }
 
-export function openPrintWindow(html: string): boolean {
-  const printWindow = window.open("", "_blank")
+export function openPrintWindow(
+  html: string,
+  existingWindow?: Window | null
+): boolean {
+  const printWindow = existingWindow ?? window.open("", "_blank")
   if (!printWindow) return false
+  printWindow.document.open()
   printWindow.document.write(html)
   printWindow.document.close()
   printWindow.focus()
@@ -382,6 +386,7 @@ export function reportFilename(scopeLabel: string, extension: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "")
-  const stamp = new Date().toISOString().slice(0, 10)
+  const now = new Date()
+  const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`
   return `artha-${slug}-${stamp}.${extension}`
 }

@@ -25,6 +25,7 @@ import {
   X,
 } from "@/components/icons"
 
+import { PasswordField } from "@/components/auth/password-field"
 import { CurrencyConverter } from "@/components/currency/currency-converter"
 import { OtpDialog } from "@/components/settings/otp-dialog"
 import {
@@ -79,8 +80,9 @@ import {
   requestEmailChange,
   sendPasswordChangeCode,
 } from "@/lib/account"
-import { signOut } from "@/lib/auth-flow"
+import { isStrongPassword, signOut } from "@/lib/auth-flow"
 import { clearAllData } from "@/lib/data/clear"
+import { isDemoUserId } from "@/lib/demo"
 import { deleteAccount, sendMessage } from "@/lib/messages"
 import {
   CURRENCY_OPTIONS,
@@ -157,6 +159,7 @@ export function SettingsPage() {
   const { formatMoney } = useMoney()
   const { profile } = useProfile()
   const { theme, setTheme } = useTheme()
+  const isDemoAccount = isDemoUserId(profile.id)
 
   const [section, setSection] = React.useState("security")
 
@@ -215,7 +218,7 @@ export function SettingsPage() {
    * than asking the auth server about someone it has just forgotten.
    */
   async function handleDeleteAccount() {
-    if (deleteConfirm.trim().toUpperCase() !== "DELETE") return
+    if (isDemoAccount || deleteConfirm.trim().toUpperCase() !== "DELETE") return
     setDeleting(true)
     setDeleteError(null)
     try {
@@ -232,6 +235,7 @@ export function SettingsPage() {
 
   /** Asks Supabase to mail a code, then opens the dialog that consumes it. */
   async function startPasswordChange() {
+    if (isDemoAccount) return
     setBusy(true)
     setOtpError(null)
     try {
@@ -248,6 +252,7 @@ export function SettingsPage() {
   }
 
   async function submitEmailChange() {
+    if (isDemoAccount) return
     setBusy(true)
     setOtpError(null)
     try {
@@ -268,11 +273,11 @@ export function SettingsPage() {
 
   const passwordMismatch =
     confirmPassword.length > 0 && newPassword !== confirmPassword
-  const passwordTooShort = newPassword.length > 0 && newPassword.length < 8
+  const strongPassword = isStrongPassword(newPassword)
   // No current-password condition: the emailed code is what proves this is
   // your account, and a Google account has no password to type here anyway.
   const canSubmitPassword =
-    newPassword.length >= 8 && newPassword === confirmPassword && !busy
+    strongPassword && newPassword === confirmPassword && !busy && !isDemoAccount
 
   return (
     <AppShell>
@@ -359,7 +364,15 @@ export function SettingsPage() {
                   </InteractiveHoverButton>
                 </div>
 
-                {!settings.hasPassword ? (
+                {isDemoAccount ? (
+                  <p className="rounded-2xl border border-dashed bg-muted/40 p-3 text-xs text-muted-foreground">
+                    You&apos;re touring the shared demo account. Password,
+                    email, and account deletion controls are locked so the live
+                    demo stays available for everyone.
+                  </p>
+                ) : null}
+
+                {!settings.hasPassword && !isDemoAccount ? (
                   <div className="flex flex-col gap-3 rounded-2xl border border-dashed p-4">
                     <div className="flex items-start gap-2">
                       <KeyRound className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
@@ -396,6 +409,7 @@ export function SettingsPage() {
                   >
                     <Button
                       variant="outline"
+                      disabled={isDemoAccount}
                       onClick={() => {
                         setPendingEmail("")
                         setOtpError(null)
@@ -409,14 +423,16 @@ export function SettingsPage() {
                   <SettingRow
                     title="Password"
                     description={
-                      settings.hasPassword
-                        ? "Last changed when you set it up."
-                        : "No password set yet."
+                      isDemoAccount
+                        ? "Locked on the shared demo account."
+                        : settings.hasPassword
+                          ? "Last changed when you set it up."
+                          : "No password set yet."
                     }
                   >
                     <Button
                       variant="outline"
-                      disabled={!settings.hasPassword}
+                      disabled={isDemoAccount || !settings.hasPassword}
                       onClick={() => {
                         setNewPassword("")
                         setConfirmPassword("")
@@ -681,10 +697,15 @@ export function SettingsPage() {
               <CardContent>
                 <SettingRow
                   title="Delete account"
-                  description="Removes your profile, entries, goals and sources permanently."
+                  description={
+                    isDemoAccount
+                      ? "Disabled for the shared public demo account."
+                      : "Removes your profile, entries, goals and sources permanently."
+                  }
                 >
                   <Button
                     variant="destructive"
+                    disabled={isDemoAccount}
                     onClick={() => {
                       setOtpError(null)
                       setDeleteError(null)
@@ -913,35 +934,23 @@ export function SettingsPage() {
           </DialogHeader>
 
           <FieldGroup>
-            <Field data-invalid={passwordTooShort ? true : undefined}>
-              <FieldLabel htmlFor="new-password">New password</FieldLabel>
-              <Input
-                id="new-password"
-                type="password"
-                value={newPassword}
-                aria-invalid={passwordTooShort ? true : undefined}
-                onChange={(event) => {
-                  setNewPassword(event.target.value)
-                  setOtpError(null)
-                }}
-              />
-              {passwordTooShort ? (
-                <p className="text-sm text-destructive">
-                  Use at least 8 characters.
-                </p>
-              ) : null}
-            </Field>
-            <Field data-invalid={passwordMismatch ? true : undefined}>
-              <FieldLabel htmlFor="confirm-password">
-                Confirm password
-              </FieldLabel>
-              <Input
+            <PasswordField
+              id="new-password"
+              label="New password"
+              showRules
+              value={newPassword}
+              onChange={(value) => {
+                setNewPassword(value)
+                setOtpError(null)
+              }}
+            />
+            <div className="flex flex-col gap-1">
+              <PasswordField
                 id="confirm-password"
-                type="password"
+                label="Confirm password"
                 value={confirmPassword}
-                aria-invalid={passwordMismatch ? true : undefined}
-                onChange={(event) => {
-                  setConfirmPassword(event.target.value)
+                onChange={(value) => {
+                  setConfirmPassword(value)
                   setOtpError(null)
                 }}
               />
@@ -950,7 +959,7 @@ export function SettingsPage() {
                   Those two don&apos;t match.
                 </p>
               ) : null}
-            </Field>
+            </div>
           </FieldGroup>
 
           {otpError ? (

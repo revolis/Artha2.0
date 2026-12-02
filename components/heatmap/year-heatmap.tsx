@@ -14,7 +14,7 @@ import {
   HoverCardContent,
   HoverCardTrigger,
 } from "@/components/ui/hover-card"
-import { getEntryYear } from "@/lib/mock-data"
+import { getEntryYear } from "@/lib/entry-math"
 import { useMoney } from "@/lib/use-money"
 import type { Entry, Source } from "@/lib/types"
 import { cn } from "@/lib/utils"

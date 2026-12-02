@@ -4,7 +4,7 @@
 // Everything here measures profit and loss only. Fiat/P2P and transfers move
 // money between forms rather than earning or losing it, so they are excluded.
 
-import { getEntryYear, getNetAmount } from "@/lib/mock-data"
+import { getEntryYear, getNetAmount } from "@/lib/entry-math"
 import type { Entry } from "@/lib/types"
 
 const MONTH_LABELS = [
@@ -76,6 +76,9 @@ export function getMonthlyPerformance(
     if (getEntryYear(entry) !== year) continue
     if (!countsTowardPerformance(entry)) continue
     const month = Number(entry.datetime.slice(5, 7)) - 1
+    if (!Number.isInteger(month) || month < 0 || month >= months.length) {
+      continue
+    }
     const bucket = months[month]
     if (isIncome(entry)) bucket.income += entry.amount
     else bucket.expense += entry.amount
@@ -181,7 +184,9 @@ export function getPerformanceBreakdown(
       totalIncome += entry.amount
     } else {
       row.expense += entry.amount
-      row.losses += 1
+      // Only actual trading/investment losses count against winRate — routine
+      // fees and tax payments are costs, not losing trades.
+      if (entry.type === "loss") row.losses += 1
     }
     row.net += getNetAmount(entry)
     row.count += 1
@@ -222,6 +227,9 @@ export function getWeekdayPerformance(
     if (getEntryYear(entry) !== year) continue
     if (!countsTowardPerformance(entry)) continue
     const weekday = new Date(entry.datetime).getDay()
+    if (!Number.isInteger(weekday) || weekday < 0 || weekday >= days.length) {
+      continue
+    }
     days[weekday].net += getNetAmount(entry)
     days[weekday].count += 1
   }

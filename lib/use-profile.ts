@@ -47,14 +47,19 @@ const BLANK: UserProfile = {
 interface ProfileState {
   profile: UserProfile
   loaded: boolean
+  error: string | null
 }
 
 // One frozen object per state, so useSyncExternalStore sees a stable
 // reference between changes instead of a fresh object every render.
-const EMPTY: ProfileState = { profile: BLANK, loaded: false }
+const EMPTY: ProfileState = { profile: BLANK, loaded: false, error: null }
 
 let cache: ProfileState = EMPTY
 let generation = 0
+let mutationSeq = 0
+let pendingWrites = 0
+let needsResync = false
+let writeQueue: Promise<void> = Promise.resolve()
 let inFlight: Promise<void> | null = null
 const listeners = new Set<() => void>()
 
@@ -73,22 +78,39 @@ function getServerSnapshot(): ProfileState {
 async function load() {
   if (inFlight) return inFlight
   const gen = generation
+  const loadSeq = mutationSeq
   inFlight = (async () => {
     try {
       await sessionReady()
       if (gen !== generation) return
       const supabase = createClient()
-      const [{ data: profile }, { data: socials }, { data: auth }] =
-        await Promise.all([
-          supabase.from("profiles").select("*").maybeSingle(),
-          supabase.from("social_links").select("*"),
-          supabase.auth.getUser(),
-        ])
+      const [profileRes, socialsRes, authRes] = await Promise.all([
+        supabase.from("profiles").select("*").maybeSingle(),
+        supabase.from("social_links").select("*"),
+        supabase.auth.getUser(),
+      ])
       if (gen !== generation) return
 
-      const loadedProfile = profile
-        ? profileFromRow(profile, socials ?? [])
-        : cache.profile
+      // Never mark `loaded: true` with a BLANK placeholder on transient DB
+      // errors — doing so lets ProfileForm mount an empty draft and overwrite
+      // real user data if saved.
+      if (profileRes.error || socialsRes.error) {
+        const message =
+          profileRes.error?.message ??
+          socialsRes.error?.message ??
+          "Could not load profile."
+        cache = { ...cache, error: message }
+        publish()
+        return
+      }
+
+      if (mutationSeq !== loadSeq || pendingWrites > 0) {
+        return
+      }
+
+      const loadedProfile = profileRes.data
+        ? profileFromRow(profileRes.data, socialsRes.data ?? [])
+        : BLANK
 
       // The address someone signs in with is the one they expect to see. A
       // Google sign-up can land in the profiles table with this blank — the
@@ -96,13 +118,22 @@ async function load() {
       // is not always set by the time the row is written — and Settings then
       // showed "Signed in as" followed by nothing at all. Falling back to the
       // session means the screen is right even when the row is not yet.
-      const signedInEmail = auth?.user?.email ?? ""
+      const signedInEmail = authRes.data?.user?.email ?? ""
       cache = {
         profile:
           loadedProfile.email.trim() === "" && signedInEmail
             ? { ...loadedProfile, email: signedInEmail }
             : loadedProfile,
         loaded: true,
+        error: null,
+      }
+      publish()
+    } catch (cause) {
+      if (gen !== generation) return
+      cache = {
+        ...cache,
+        error:
+          cause instanceof Error ? cause.message : "Could not load profile.",
       }
       publish()
     } finally {
@@ -120,62 +151,117 @@ function subscribe(onChange: () => void) {
   return () => listeners.delete(onChange)
 }
 
-export function saveProfile(profile: UserProfile) {
+export async function saveProfile(profile: UserProfile): Promise<void> {
   const gen = generation
   const previous = cache
-  cache = { profile, loaded: true }
+  const seq = ++mutationSeq
+  pendingWrites += 1
+  cache = { profile, loaded: true, error: null }
   publish()
 
-  void (async () => {
+  const runPersist = async () => {
+    if (gen !== generation) return
     const supabase = createClient()
-    const { data: user } = await supabase.auth.getUser()
+    const { data: user, error: authError } = await supabase.auth.getUser()
+    if (authError) throw new Error(authError.message)
     const id = user.user?.id
-    if (!id || gen !== generation) return
+    if (!id) throw new Error("Sign in again to save your profile.")
+    if (gen !== generation) return
 
-    const { error } = await supabase
+    const { error: profileError } = await supabase
       .from("profiles")
       .update(profileToRow(profile))
       .eq("id", id)
+    if (profileError) throw new Error(profileError.message)
 
-    if (error) {
-      if (gen === generation) {
-        cache = previous
-        publish()
+    // Reconcile social links safely (upsert added/updated first, then delete
+    // only explicitly removed IDs) so a failed write can never wipe existing
+    // social links.
+    const nextSocials = profile.socials
+      .filter((link) => link.platform.trim() !== "" || link.url.trim() !== "")
+      .map((link, index) => ({
+        id: link.id,
+        platform: link.platform,
+        url: link.url,
+        position: index,
+      }))
+    const prevSocials = previous.profile.socials.map((link, index) => ({
+      id: link.id,
+      platform: link.platform,
+      url: link.url,
+      position: index,
+    }))
+
+    if (JSON.stringify(prevSocials) !== JSON.stringify(nextSocials)) {
+      const nextIds = new Set(nextSocials.map((item) => item.id))
+      const removedIds = prevSocials
+        .filter((item) => !nextIds.has(item.id))
+        .map((item) => item.id)
+
+      if (nextSocials.length > 0) {
+        const { error: upsertErr } = await supabase
+          .from("social_links")
+          .upsert(nextSocials, { onConflict: "id" })
+        if (upsertErr) throw new Error(upsertErr.message)
       }
-      return
+
+      if (removedIds.length > 0) {
+        const { error: removeErr } = await supabase
+          .from("social_links")
+          .delete()
+          .eq("user_id", id)
+          .in("id", removedIds)
+        if (removeErr) throw new Error(removeErr.message)
+      }
     }
 
     // The photo that was just replaced is now unreachable. Deleted only after
-    // the write succeeds, so a failed save does not destroy the picture the
-    // profile has been rolled back to.
+    // every DB write succeeds, so a failed save never destroys the active avatar.
     const replaced = previous.profile.avatarPath
     if (replaced && replaced !== profile.avatarPath) {
       void removeAvatar(replaced)
     }
+  }
 
-    // Replace the links rather than work out which moved: there are only ever
-    // a handful, and position is part of what is being saved.
-    await supabase.from("social_links").delete().eq("user_id", id)
-    if (profile.socials.length > 0) {
-      await supabase.from("social_links").insert(
-        profile.socials
-          .filter(
-            (link) => link.platform.trim() !== "" || link.url.trim() !== ""
-          )
-          .map((link, index) => ({
-            id: link.id,
-            platform: link.platform,
-            url: link.url,
-            position: index,
-          }))
-      )
+  const task = writeQueue.then(runPersist, runPersist)
+  writeQueue = task.then(
+    () => {},
+    () => {}
+  )
+
+  try {
+    await task
+  } catch (cause) {
+    if (gen !== generation) throw cause
+    const message =
+      cause instanceof Error ? cause.message : "Could not save profile."
+    if (seq === mutationSeq) {
+      cache = { ...previous, error: message }
+      publish()
+    } else {
+      needsResync = true
+      cache = { ...cache, error: message }
+      publish()
     }
-  })()
+    throw cause
+  } finally {
+    if (gen === generation) {
+      pendingWrites = Math.max(0, pendingWrites - 1)
+      if (pendingWrites === 0 && needsResync) {
+        needsResync = false
+        void load()
+      }
+    }
+  }
 }
 
 /** Forgets the loaded profile so the next account does not inherit it. */
 export function resetProfile() {
   generation += 1
+  mutationSeq += 1
+  pendingWrites = 0
+  needsResync = false
+  writeQueue = Promise.resolve()
   inFlight = null
   cache = EMPTY
   publish()
@@ -184,13 +270,23 @@ export function resetProfile() {
   }
 }
 
+export function retryLoadProfile() {
+  void load()
+}
+
 export function useProfile() {
   const state = React.useSyncExternalStore(
     subscribe,
     getSnapshot,
     getServerSnapshot
   )
-  return { profile: state.profile, loaded: state.loaded, saveProfile }
+  return {
+    profile: state.profile,
+    loaded: state.loaded,
+    error: state.error,
+    saveProfile,
+    retryLoadProfile,
+  }
 }
 
 /**

@@ -5,7 +5,8 @@ import * as React from "react"
 import { outlaysStore } from "@/lib/data/stores"
 import { newId } from "@/lib/id"
 import {
-  addDaysIso,
+  addMonthsIso,
+  addYearsIso,
   getOutlayMetrics,
   localIsoDay,
   OUTLAY_CATEGORIES,
@@ -135,16 +136,18 @@ export function useOutlays() {
                 label?.trim() ||
                 (outlay.billingCycle === "yearly"
                   ? "Annual renewal"
-                  : "Monthly renewal"),
+                  : outlay.billingCycle === "monthly"
+                    ? "Monthly renewal"
+                    : "Cycle renewal"),
             }
 
             const nextEvents = sortEventsDesc([event, ...outlay.events])
             let nextRenewalDate = outlay.nextRenewalDate
             if (nextRenewalDate) {
               if (outlay.billingCycle === "monthly") {
-                nextRenewalDate = addDaysIso(nextRenewalDate, 30)
+                nextRenewalDate = addMonthsIso(nextRenewalDate, 1)
               } else if (outlay.billingCycle === "yearly") {
-                nextRenewalDate = addDaysIso(nextRenewalDate, 365)
+                nextRenewalDate = addYearsIso(nextRenewalDate, 1)
               }
             }
 

@@ -1,6 +1,8 @@
 "use client"
 
 import {
+  motion,
+  type MotionValue,
   useAnimationFrame,
   useMotionValue,
   useReducedMotion,
@@ -8,7 +10,7 @@ import {
   useSpring,
   useVelocity,
 } from "motion/react"
-import { useEffect, useRef } from "react"
+import { useEffect, useRef, useState } from "react"
 // Points at the project's own cn — the registry shipped an identical copy.
 import { cn } from "@/lib/utils"
 
@@ -74,7 +76,9 @@ export default function Marquee({
   const segmentRef = useRef<HTMLDivElement>(null)
 
   // How many copies are rendered (updated by ResizeObserver)
-  const countRef = useRef<number>(typeof repeat === "number" ? repeat : 4)
+  const [autoCount, setAutoCount] = useState<number>(
+    typeof repeat === "number" ? repeat : 4
+  )
 
   // Motion value for translation — never stored in React state
   const baseX = useMotionValue(0)
@@ -110,10 +114,11 @@ export default function Marquee({
         ? segment.offsetHeight
         : segment.offsetWidth
       if (segmentSize > 0) {
-        countRef.current = Math.max(
+        const nextCount = Math.max(
           2,
           Math.ceil((containerSize * 2) / segmentSize) + 1
         )
+        setAutoCount((prev) => (prev === nextCount ? prev : nextCount))
       }
     }
 
@@ -133,7 +138,7 @@ export default function Marquee({
   }
 
   // Main animation loop — all in motion values, zero React state
-  useAnimationFrame((_, delta) => {
+  useAnimationFrame((_, rawDelta) => {
     if (shouldReduceMotion) return
 
     const segment = segmentRef.current
@@ -141,6 +146,9 @@ export default function Marquee({
 
     const segmentSize = isVertical ? segment.offsetHeight : segment.offsetWidth
     if (segmentSize === 0) return
+
+    // Clamp frame delta so resuming a background tab never jumps past multiple segments.
+    const delta = Math.min(rawDelta, 100)
 
     // Lerp speedMultiplier toward target (eased pause on hover)
     const targetMultiplier = isHovered.current ? 0 : 1
@@ -166,22 +174,16 @@ export default function Marquee({
       speedMultiplier.current *
       velocityBoost
 
-    let next = baseX.get() - delta_px
-
-    // Wrap: keep translation within [-segmentSize, 0)
-    if (directionSign > 0) {
-      // moving left/up — translate goes negative
-      if (next <= -segmentSize) next += segmentSize
-    } else {
-      // moving right/down — translate goes positive
-      if (next >= 0) next -= segmentSize
-      if (next < -segmentSize) next += segmentSize
-    }
+    // Wrap cleanly into (-segmentSize, 0] regardless of speed or direction flip.
+    let next = (baseX.get() - delta_px) % segmentSize
+    if (next > 0) next -= segmentSize
+    if (next <= -segmentSize) next += segmentSize
+    if (next === 0) next = 0
 
     baseX.set(next)
   })
 
-  const copies = repeat !== "auto" ? repeat : countRef.current
+  const copies = repeat !== "auto" ? repeat : autoCount
   const items = Array.from({ length: copies })
 
   if (shouldReduceMotion) {
@@ -236,8 +238,6 @@ export default function Marquee({
 }
 
 // Split into a separate component to isolate motion subscription
-import { type MotionValue, motion } from "motion/react"
-
 function MotionTrack({
   baseX,
   isVertical,

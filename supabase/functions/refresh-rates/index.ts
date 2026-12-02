@@ -47,26 +47,37 @@ function json(body: unknown, status = 200) {
   })
 }
 
+const ISO_DAY_RE = /^\d{4}-\d{2}-\d{2}$/
+const FEED_TIMEOUT_MS = 10_000
+
 function todayIso(): string {
   return new Date().toISOString().slice(0, 10)
 }
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors })
+  if (req.method !== "POST" && req.method !== "GET") {
+    return json({ refreshed: false, error: "Method not allowed." }, 405)
+  }
 
   const admin = createClient(
     Deno.env.get("SUPABASE_URL")!,
     Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
   )
 
-  // Reading first is deliberate: it is a database query even on the days the
-  // feed is unreachable, so the project still sees traffic.
-  const { data: latest } = await admin
+  // Order by `fetched_at desc` (not `as_of desc`) so a weekend/lagging feed
+  // date cannot defeat the 60-minute refresh throttle.
+  const { data: latest, error: readErr } = await admin
     .from("fx_rates")
     .select("as_of, rates, fetched_at")
-    .order("as_of", { ascending: false })
+    .order("fetched_at", { ascending: false })
     .limit(1)
     .maybeSingle()
+
+  if (readErr) {
+    console.error("refresh-rates: failed to read latest rates:", readErr)
+    return json({ refreshed: false, error: "Could not read rate cache." }, 503)
+  }
 
   const freshEnough =
     latest?.fetched_at &&
@@ -83,27 +94,31 @@ Deno.serve(async (req) => {
 
   let payload: { date?: string; usd?: Record<string, number> }
   try {
-    const res = await fetch(RATES_URL, { cache: "no-store" })
-    if (!res.ok)
-      return json(
-        { refreshed: false, error: `feed returned ${res.status}` },
-        502
-      )
+    const res = await fetch(RATES_URL, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(FEED_TIMEOUT_MS),
+    })
+    if (!res.ok) {
+      console.error(`refresh-rates: upstream feed returned ${res.status}`)
+      return json({ refreshed: false, error: "Upstream rate feed error." }, 502)
+    }
     payload = await res.json()
   } catch (cause) {
-    return json({ refreshed: false, error: String(cause) }, 502)
+    console.error("refresh-rates: upstream feed threw:", cause)
+    return json({ refreshed: false, error: "Could not reach rate feed." }, 502)
   }
 
   const table = payload.usd
-  if (!table)
-    return json({ refreshed: false, error: "unexpected feed shape" }, 502)
+  if (!table || typeof table !== "object") {
+    return json({ refreshed: false, error: "Unexpected feed shape." }, 502)
+  }
 
   const rates: Record<string, number> = { USD: 1 }
   let matched = 0
   for (const code of WANTED) {
     if (code === "USD") continue
     const value = table[code.toLowerCase()]
-    if (typeof value === "number" && value > 0) {
+    if (typeof value === "number" && Number.isFinite(value) && value > 0) {
       rates[code] = value
       matched += 1
     }
@@ -113,12 +128,15 @@ Deno.serve(async (req) => {
   // better to keep yesterday's figures than to overwrite them with nothing.
   if (matched < WANTED.length - 1) {
     return json(
-      { refreshed: false, error: `feed had only ${matched} of the currencies` },
+      { refreshed: false, error: "Incomplete exchange rate payload." },
       502
     )
   }
 
-  const asOf = payload.date ?? todayIso()
+  const asOf =
+    typeof payload.date === "string" && ISO_DAY_RE.test(payload.date)
+      ? payload.date
+      : todayIso()
 
   const { error } = await admin.from("fx_rates").upsert({
     as_of: asOf,
@@ -127,7 +145,10 @@ Deno.serve(async (req) => {
     fetched_at: new Date().toISOString(),
   })
 
-  if (error) return json({ refreshed: false, error: error.message }, 500)
+  if (error) {
+    console.error("refresh-rates: upsert failed:", error)
+    return json({ refreshed: false, error: "Could not store rates." }, 500)
+  }
 
   return json({ refreshed: true, asOf, rates })
 })

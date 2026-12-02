@@ -15,29 +15,20 @@ import { ArthaMark } from "@/components/layout/artha-mark"
 import { Button } from "@/components/ui/button"
 import { signOut } from "@/lib/auth-flow"
 import { DEMO_USER_ID, enterDemo } from "@/lib/demo"
+import { sanitizeNext } from "@/lib/links"
 import { createClient } from "@/lib/supabase/client"
 
 /**
  * Where to land after signing in.
  *
  * Read from the address bar rather than useSearchParams, which would want a
- * Suspense boundary around the page. Only same-site paths are accepted: a
- * value like "//evil.example.com" is a valid URL to a browser, and handing an
- * open redirect to a page anyone can reach is how a demo link becomes a
- * phishing link.
+ * Suspense boundary around the page. Routed through `sanitizeNext` so external
+ * hosts, ASCII control-char WHATWG bypasses, and `/demo` redirect loops all
+ * fall back safely to `/dashboard`.
  */
 function destination(): string {
   if (typeof window === "undefined") return "/dashboard"
-  const next = new URLSearchParams(window.location.search).get("next")
-  if (
-    !next ||
-    !next.startsWith("/") ||
-    next.startsWith("//") ||
-    next.startsWith("/\\")
-  ) {
-    return "/dashboard"
-  }
-  return next
+  return sanitizeNext(new URLSearchParams(window.location.search).get("next"))
 }
 
 type DemoStatus =
@@ -89,6 +80,10 @@ export function DemoEntry() {
         const supabase = createClient()
         const { data } = await supabase.auth.getUser()
         const user = data.user
+        if (user && user.id === DEMO_USER_ID) {
+          window.location.replace(destination())
+          return
+        }
         if (user && user.id !== DEMO_USER_ID) {
           setStatus({ kind: "signed-in", email: user.email ?? undefined })
           return

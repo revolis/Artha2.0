@@ -170,6 +170,19 @@ function esc(value: string): string {
     .replace(/>/g, "&gt;")
 }
 
+/** Strips CR/LF so user strings (e.g. counterparty names) never break HTTP/SMTP headers. */
+function sanitizeHeader(value: string): string {
+  return value.replace(/[\r\n]+/g, " ").trim()
+}
+
+function pause(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+const RESEND_TIMEOUT_MS = 10_000
+// Stay comfortably under Resend's 2 requests/second rate limit across multi-user runs.
+const RESEND_PACING_MS = 550
+
 /**
  * A progress bar in up to three parts: what was already there, what this
  * period added, and what is left to go.
@@ -191,53 +204,16 @@ function constantTimeEqual(a: string, b: string): boolean {
   return diff === 0 && aBytes.length > 0
 }
 
-function decodeBase64Url(segment: string): string | null {
-  const normalized = segment.replace(/-/g, "+").replace(/_/g, "/")
-  const pad = normalized.length % 4
-  if (pad === 1) return null
-  const padded = pad === 0 ? normalized : normalized + "=".repeat(4 - pad)
-  try {
-    const binary = atob(padded)
-    const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0))
-    return new TextDecoder().decode(bytes)
-  } catch {
-    return null
-  }
-}
-
-function isServiceRoleJwt(token: string): boolean {
-  const parts = token.split(".")
-  if (parts.length !== 3 || parts.some((part) => part.length === 0)) {
-    return false
-  }
-  const decoded = decodeBase64Url(parts[1])
-  if (!decoded) return false
-  try {
-    const payload = JSON.parse(decoded) as Record<string, unknown>
-    return (
-      typeof payload === "object" &&
-      payload !== null &&
-      payload.role === "service_role"
-    )
-  } catch {
-    return false
-  }
-}
-
 function isServiceRoleAuthorized(
   req: Request,
   serviceRoleKey: string
 ): boolean {
+  if (!serviceRoleKey) return false
   const authHeader = req.headers.get("Authorization") ?? ""
   const match = /^Bearer\s+(.+)$/i.exec(authHeader.trim())
   const token = match?.[1]?.trim() ?? ""
   if (!token) return false
-  if (serviceRoleKey && constantTimeEqual(token, serviceRoleKey)) {
-    return true
-  }
-  // Supabase Edge Gateway verifies JWT signatures when verify_jwt is enabled,
-  // so checking role === "service_role" blocks anon and authenticated user JWTs.
-  return isServiceRoleJwt(token)
+  return constantTimeEqual(token, serviceRoleKey)
 }
 
 function emailDomain(email: string): string {
@@ -708,7 +684,7 @@ Deno.serve(async (req) => {
       return new Response(html, {
         headers: {
           "Content-Type": "text/html; charset=utf-8",
-          "X-Subject": subject,
+          "X-Subject": sanitizeHeader(subject),
         },
       })
     }
@@ -724,10 +700,12 @@ Deno.serve(async (req) => {
 
     let sent = 0
     const failures: DeliveryFailure[] = []
-    const remindedLoanIds: string[] = []
 
-    for (const row of rows) {
-      const { subject, html } = loanReminderEmail(row)
+    for (let i = 0; i < rows.length; i += 1) {
+      if (i > 0) await pause(RESEND_PACING_MS)
+      const row = rows[i]
+      const { subject: rawSubject, html } = loanReminderEmail(row)
+      const subject = sanitizeHeader(rawSubject)
       try {
         const res = await fetch("https://api.resend.com/emails", {
           method: "POST",
@@ -736,10 +714,21 @@ Deno.serve(async (req) => {
             "Content-Type": "application/json",
           },
           body: JSON.stringify({ from, to: [row.email], subject, html }),
+          signal: AbortSignal.timeout(RESEND_TIMEOUT_MS),
         })
         if (res.ok) {
           sent += 1
-          remindedLoanIds.push(...row.loan_ids)
+          if (row.loan_ids.length > 0) {
+            const { error: markErr } = await admin.rpc("mark_loans_reminded", {
+              target_ids: row.loan_ids,
+            })
+            if (markErr) {
+              console.error(
+                `send-notification-emails[loans]: mark_loans_reminded failed for user ${row.user_id}:`,
+                markErr.message
+              )
+            }
+          }
         } else {
           console.error(
             `send-notification-emails[loans]: delivery failed for user ${row.user_id} (status ${res.status}):`,
@@ -760,10 +749,6 @@ Deno.serve(async (req) => {
           status: "network_error",
         })
       }
-    }
-
-    if (remindedLoanIds.length > 0) {
-      await admin.rpc("mark_loans_reminded", { target_ids: remindedLoanIds })
     }
 
     return json({
@@ -787,7 +772,7 @@ Deno.serve(async (req) => {
     return new Response(html, {
       headers: {
         "Content-Type": "text/html; charset=utf-8",
-        "X-Subject": subject,
+        "X-Subject": sanitizeHeader(subject),
       },
     })
   }
@@ -804,8 +789,11 @@ Deno.serve(async (req) => {
   let sent = 0
   const failures: DeliveryFailure[] = []
 
-  for (const row of rows) {
-    const { subject, html } = build(row)
+  for (let i = 0; i < rows.length; i += 1) {
+    if (i > 0) await pause(RESEND_PACING_MS)
+    const row = rows[i]
+    const { subject: rawSubject, html } = build(row)
+    const subject = sanitizeHeader(rawSubject)
     try {
       const res = await fetch("https://api.resend.com/emails", {
         method: "POST",
@@ -814,6 +802,7 @@ Deno.serve(async (req) => {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({ from, to: [row.email], subject, html }),
+        signal: AbortSignal.timeout(RESEND_TIMEOUT_MS),
       })
       if (res.ok) {
         sent += 1

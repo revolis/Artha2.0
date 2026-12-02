@@ -14,7 +14,7 @@
 import * as React from "react"
 
 import { formatNativeMoney, getLoanMetrics } from "@/lib/loans"
-import { getNetAmount } from "@/lib/mock-data"
+import { getNetAmount } from "@/lib/entry-math"
 import {
   createClient,
   hasSignedInUser,
@@ -28,6 +28,7 @@ import type {
   Loan,
   NotificationKey,
 } from "@/lib/types"
+import { goalAchievedUsd } from "@/lib/use-goal-progress"
 import { useMoney } from "@/lib/use-money"
 
 export type NotificationKind =
@@ -177,6 +178,7 @@ function buildNotifications(
   // Passed in rather than imported: amounts are formatted for the reader, and
   // that depends on settings this module has no business reaching for.
   formatMoney: (amount: number, from?: Currency) => string,
+  convert: (amount: number, from: Currency, to?: Currency) => number,
   loans: Loan[] = []
 ): AppNotification[] {
   const items: AppNotification[] = []
@@ -196,8 +198,15 @@ function buildNotifications(
       continue
     }
 
+    // Stored `current_amount` is 0 for real goals; derive live progress from
+    // entries in the goal's currency so 50%/100%/expired alerts match the UI.
+    const achieved = convert(
+      goalAchievedUsd(goal, entries),
+      "USD",
+      goal.currency
+    )
     const percent =
-      goal.targetAmount > 0 ? (goal.currentAmount / goal.targetAmount) * 100 : 0
+      goal.targetAmount > 0 ? (achieved / goal.targetAmount) * 100 : 0
 
     if (percent >= 100) {
       items.push({
@@ -382,9 +391,18 @@ function buildNotifications(
     .sort((a, b) => b.datetime.localeCompare(a.datetime))
 }
 
+function parseLocalDateTime(datetime: string): Date {
+  // Date-only ISO strings ("YYYY-MM-DD") parse as UTC midnight per spec, which
+  // shifts them to yesterday in negative UTC offsets. Anchor to local midnight.
+  return /^\d{4}-\d{2}-\d{2}$/.test(datetime)
+    ? new Date(`${datetime}T00:00:00`)
+    : new Date(datetime)
+}
+
 /** "2h ago", "3 days ago", "12 Mar" — short and readable. */
 export function timeAgo(datetime: string, now = new Date()): string {
-  const then = new Date(datetime).getTime()
+  const date = parseLocalDateTime(datetime)
+  const then = date.getTime()
   if (Number.isNaN(then)) return ""
   const minutes = Math.round((now.getTime() - then) / 60000)
   if (minutes < 1) return "just now"
@@ -394,7 +412,7 @@ export function timeAgo(datetime: string, now = new Date()): string {
   const days = Math.round(hours / 24)
   if (days < 7) return `${days}d ago`
   if (days < 30) return `${Math.round(days / 7)}w ago`
-  return new Date(datetime).toLocaleDateString("en-GB", {
+  return date.toLocaleDateString("en-GB", {
     day: "numeric",
     month: "short",
   })
@@ -402,7 +420,7 @@ export function timeAgo(datetime: string, now = new Date()): string {
 
 /** Which bucket a notification falls into, for the panel's section headings. */
 export function bucketOf(datetime: string, now = new Date()): string {
-  const then = new Date(datetime).getTime()
+  const then = parseLocalDateTime(datetime).getTime()
   if (Number.isNaN(then)) return "Earlier"
   const days = (now.getTime() - then) / 86_400_000
   if (days < 1) return "Today"
@@ -424,7 +442,7 @@ export function useNotifications(
     getReadSnapshot,
     getServerReadSnapshot
   )
-  const { formatMoney } = useMoney()
+  const { formatMoney, convert } = useMoney()
 
   const notifications = React.useMemo(
     () =>
@@ -435,9 +453,19 @@ export function useNotifications(
         { updatedAt: rateUpdatedAt, isLive: rateIsLive },
         new Date(),
         formatMoney,
+        convert,
         loans
       ),
-    [goals, entries, settings, rateUpdatedAt, rateIsLive, formatMoney, loans]
+    [
+      goals,
+      entries,
+      settings,
+      rateUpdatedAt,
+      rateIsLive,
+      formatMoney,
+      convert,
+      loans,
+    ]
   )
 
   const readSet = React.useMemo(() => new Set(read), [read])

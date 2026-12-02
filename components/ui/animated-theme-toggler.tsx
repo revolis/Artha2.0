@@ -157,6 +157,7 @@ export const AnimatedThemeToggler = ({
   fromCenter = false,
   theme,
   onThemeChange,
+  onClick,
   ...props
 }: AnimatedThemeTogglerProps) => {
   const shape = variant ?? "circle"
@@ -227,7 +228,11 @@ export const AnimatedThemeToggler = ({
       }
     }
 
-    if (typeof document.startViewTransition !== "function") {
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+
+    if (reducedMotion || typeof document.startViewTransition !== "function") {
       applyTheme()
       return
     }
@@ -258,9 +263,16 @@ export const AnimatedThemeToggler = ({
     }
 
     isTransitioningRef.current = true
-    const transition = document.startViewTransition(() => {
-      flushSync(applyTheme)
-    })
+    let transition: ViewTransition | undefined
+    try {
+      transition = document.startViewTransition(() => {
+        flushSync(applyTheme)
+      })
+    } catch {
+      cleanup()
+      applyTheme()
+      return
+    }
     if (typeof transition?.finished?.finally === "function") {
       transition.finished.finally(cleanup).catch(() => {})
     } else {
@@ -292,9 +304,14 @@ export const AnimatedThemeToggler = ({
     <button
       type="button"
       ref={buttonRef}
-      onClick={toggleTheme}
-      className={cn(className)}
       {...props}
+      onClick={(event) => {
+        onClick?.(event)
+        if (!event.defaultPrevented) {
+          toggleTheme()
+        }
+      }}
+      className={cn(className)}
     >
       {isDark ? <Sun /> : <Moon />}
       <span className="sr-only">Toggle theme</span>

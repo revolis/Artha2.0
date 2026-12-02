@@ -32,7 +32,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { getEntryYear } from "@/lib/mock-data"
+import { getEntryYear } from "@/lib/entry-math"
 import { formatMoney as formatMoneyWithContext } from "@/lib/money"
 import { useMoney } from "@/lib/use-money"
 import {
@@ -287,6 +287,15 @@ export function ReportsPage() {
   }
 
   async function exportPDF() {
+    // Open the tab synchronously inside the click gesture so Safari / strict
+    // popup blockers do not block it after awaiting the logo fetch.
+    const popup = window.open("", "_blank")
+    if (!popup) {
+      setNotice(
+        "Your browser blocked the popup. Allow popups for this site, then try again."
+      )
+      return
+    }
     const logo = await loadLogoDataUrl()
     // Format exports in the reader's display currency with privacy explicitly
     // off so a printed/saved PDF never exports redacted "••••••" placeholders.
@@ -298,7 +307,8 @@ export function ReportsPage() {
         logo,
         (amount) => formatMoneyWithContext(amount, "USD", printContext),
         displayCurrency
-      )
+      ),
+      popup
     )
     setNotice(
       opened

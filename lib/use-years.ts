@@ -8,7 +8,7 @@
 
 import * as React from "react"
 
-import { getEntryYear } from "@/lib/mock-data"
+import { getEntryYear } from "@/lib/entry-math"
 import {
   createClient,
   hasSignedInUser,
@@ -23,6 +23,10 @@ const NO_YEARS: number[] = []
 let cache: number[] = NO_YEARS
 let loaded = false
 let generation = 0
+let mutationSeq = 0
+let pendingWrites = 0
+let needsResync = false
+let writeQueue: Promise<void> = Promise.resolve()
 let inFlight: Promise<void> | null = null
 const listeners = new Set<() => void>()
 
@@ -41,6 +45,7 @@ function getServerSnapshot(): number[] {
 async function load() {
   if (inFlight) return inFlight
   const gen = generation
+  const loadSeq = mutationSeq
   inFlight = (async () => {
     try {
       await sessionReady()
@@ -50,11 +55,11 @@ async function load() {
         .from("dashboard_years")
         .select("year")
       if (gen !== generation) return
-      if (data) {
-        cache = data.map((row) => row.year).sort((a, b) => a - b)
-        publish()
-      }
-      if (!error) {
+      if (!error && data) {
+        if (mutationSeq === loadSeq && pendingWrites === 0) {
+          cache = data.map((row) => row.year).sort((a, b) => a - b)
+          publish()
+        }
         loaded = true
       }
     } finally {
@@ -75,6 +80,10 @@ function subscribe(onChange: () => void) {
 /** Forgets the loaded years so the next account does not inherit them. */
 export function resetYears() {
   generation += 1
+  mutationSeq += 1
+  pendingWrites = 0
+  needsResync = false
+  writeQueue = Promise.resolve()
   inFlight = null
   cache = NO_YEARS
   loaded = false
@@ -82,6 +91,54 @@ export function resetYears() {
   if (listeners.size > 0 && hasSignedInUser()) {
     void load()
   }
+}
+
+function enqueueYearMutation(
+  next: number[],
+  persist: () => Promise<{ error: { code?: string; message: string } | null }>
+) {
+  const gen = generation
+  const previous = cache
+  const seq = ++mutationSeq
+  pendingWrites += 1
+  cache = next
+  publish()
+
+  const run = async () => {
+    if (gen !== generation) return
+    await sessionReady()
+    if (gen !== generation) return
+    const { error } = await persist()
+    if (error && error.code !== "23505") {
+      throw new Error(error.message)
+    }
+  }
+
+  const task = writeQueue.then(run, run)
+  writeQueue = task.then(
+    () => {},
+    () => {}
+  )
+
+  void task
+    .catch(() => {
+      if (gen !== generation) return
+      if (seq === mutationSeq) {
+        cache = previous
+        publish()
+      } else {
+        needsResync = true
+      }
+    })
+    .finally(() => {
+      if (gen === generation) {
+        pendingWrites = Math.max(0, pendingWrites - 1)
+        if (pendingWrites === 0 && needsResync) {
+          needsResync = false
+          void load()
+        }
+      }
+    })
 }
 
 /**
@@ -103,17 +160,20 @@ export function useDashboardYears(entries: Entry[], currentYear: number) {
 
   const addYear = React.useCallback((year: number) => {
     if (cache.includes(year)) return
-    cache = [...cache, year].sort((a, b) => a - b)
-    publish()
-    void createClient().from("dashboard_years").insert({ year })
+    const next = [...cache, year].sort((a, b) => a - b)
+    enqueueYearMutation(next, async () =>
+      createClient().from("dashboard_years").insert({ year })
+    )
   }, [])
 
   // Called when a year is deleted. The entries go too, so dropping it from
   // this list is enough to make the tab disappear.
   const forgetYear = React.useCallback((year: number) => {
-    cache = cache.filter((item) => item !== year)
-    publish()
-    void createClient().from("dashboard_years").delete().eq("year", year)
+    if (!cache.includes(year)) return
+    const next = cache.filter((item) => item !== year)
+    enqueueYearMutation(next, async () =>
+      createClient().from("dashboard_years").delete().eq("year", year)
+    )
   }, [])
 
   return { years, addYear, forgetYear }

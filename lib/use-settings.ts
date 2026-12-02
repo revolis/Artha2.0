@@ -12,17 +12,22 @@
 import * as React from "react"
 
 import { settingsFromRow, settingsToRow } from "@/lib/data/mappers"
-import { mockSettings } from "@/lib/mock-data"
+import { DEFAULT_SETTINGS as mockSettings } from "@/lib/entry-math"
 import {
   createClient,
   hasSignedInUser,
   sessionReady,
 } from "@/lib/supabase/client"
+import type { Json, TablesUpdate } from "@/lib/supabase/database.types"
 import type { AppSettings, Currency, NotificationKey } from "@/lib/types"
 
 let cache: AppSettings = mockSettings
 let loaded = false
 let generation = 0
+let mutationSeq = 0
+let pendingWrites = 0
+let needsResync = false
+let writeQueue: Promise<void> = Promise.resolve()
 let inFlight: Promise<void> | null = null
 const listeners = new Set<() => void>()
 
@@ -41,6 +46,7 @@ function getServerSnapshot(): AppSettings {
 async function load() {
   if (inFlight) return inFlight
   const gen = generation
+  const loadSeq = mutationSeq
   inFlight = (async () => {
     try {
       await sessionReady()
@@ -51,11 +57,13 @@ async function load() {
         .select("*")
         .maybeSingle()
       if (gen !== generation) return
-      if (data) {
-        cache = settingsFromRow(data, mockSettings)
-        publish()
-      }
-      if (!error) {
+      if (!error && data) {
+        if (mutationSeq === loadSeq && pendingWrites === 0) {
+          cache = settingsFromRow(data, mockSettings)
+          publish()
+        }
+        loaded = true
+      } else if (!error) {
         loaded = true
       }
     } finally {
@@ -73,24 +81,73 @@ function subscribe(onChange: () => void) {
   return () => listeners.delete(onChange)
 }
 
-async function write(next: AppSettings) {
+/**
+ * Builds a partial DB update payload from only the fields the caller changed.
+ * Deliberately excludes `login_method` and `has_password` so toggling UI
+ * preferences (like Privacy Mode or Display Currency) before initial load
+ * finishes can never overwrite auth flags or unrelated settings with defaults.
+ */
+function buildPartialRow(
+  patch: Partial<AppSettings>
+): TablesUpdate<"settings"> {
+  const row: TablesUpdate<"settings"> = {}
+  if (patch.displayCurrency !== undefined) {
+    row.display_currency = patch.displayCurrency
+  }
+  if (patch.language !== undefined) row.language = patch.language
+  if (patch.timezone !== undefined) row.timezone = patch.timezone
+  if (patch.timeFormat !== undefined) row.time_format = patch.timeFormat
+  if (patch.privacyMode !== undefined) row.privacy_mode = patch.privacyMode
+  if (patch.notifications !== undefined) {
+    const full = settingsToRow({ ...cache, notifications: patch.notifications })
+    row.notifications = full.notifications as Json
+  }
+  return row
+}
+
+function enqueueSettingsWrite(
+  next: AppSettings,
+  persist: (gen: number) => Promise<void>
+) {
   const gen = generation
   const previous = cache
+  const seq = ++mutationSeq
+  pendingWrites += 1
   cache = next
   publish()
 
-  const supabase = createClient()
-  const { error } = await supabase
-    .from("settings")
-    .update(settingsToRow(next))
-    // The row belongs to the signed-in user; RLS makes this the only one
-    // reachable, and the filter keeps PostgREST from refusing a blanket update.
-    .not("user_id", "is", null)
-
-  if (error && gen === generation) {
-    cache = previous
-    publish()
+  const run = async () => {
+    if (gen !== generation) return
+    await sessionReady()
+    if (gen !== generation) return
+    await persist(gen)
   }
+
+  const task = writeQueue.then(run, run)
+  writeQueue = task.then(
+    () => {},
+    () => {}
+  )
+
+  void task
+    .catch(() => {
+      if (gen !== generation) return
+      if (seq === mutationSeq) {
+        cache = previous
+        publish()
+      } else {
+        needsResync = true
+      }
+    })
+    .finally(() => {
+      if (gen === generation) {
+        pendingWrites = Math.max(0, pendingWrites - 1)
+        if (pendingWrites === 0 && needsResync) {
+          needsResync = false
+          void load()
+        }
+      }
+    })
 }
 
 /**
@@ -103,7 +160,19 @@ export function patchSettingsCache(patch: Partial<AppSettings>) {
 }
 
 export function updateSettings(patch: Partial<AppSettings>) {
-  void write({ ...cache, ...patch })
+  const rowPatch = buildPartialRow(patch)
+  if (Object.keys(rowPatch).length === 0) return
+  const next = { ...cache, ...patch }
+  enqueueSettingsWrite(next, async () => {
+    const supabase = createClient()
+    const { error } = await supabase
+      .from("settings")
+      .update(rowPatch)
+      // The row belongs to the signed-in user; RLS makes this the only one
+      // reachable, and the filter keeps PostgREST from refusing a blanket update.
+      .not("user_id", "is", null)
+    if (error) throw new Error(error.message)
+  })
 }
 
 export function setNotification(
@@ -111,18 +180,56 @@ export function setNotification(
   channel: "inApp" | "email",
   value: boolean
 ) {
-  void write({
-    ...cache,
-    notifications: {
-      ...cache.notifications,
-      [key]: { ...cache.notifications[key], [channel]: value },
-    },
+  const nextNotifications = {
+    ...cache.notifications,
+    [key]: { ...cache.notifications[key], [channel]: value },
+  }
+  const next = { ...cache, notifications: nextNotifications }
+  enqueueSettingsWrite(next, async (gen) => {
+    const supabase = createClient()
+    let baseNotifications = cache.notifications
+
+    // If the user toggled a notification before initial load finished, merge
+    // only this single channel onto the authoritative DB row so the other six
+    // preferences are never overwritten with mockSettings defaults.
+    if (!loaded) {
+      const { data, error: fetchErr } = await supabase
+        .from("settings")
+        .select("*")
+        .maybeSingle()
+      if (fetchErr) throw new Error(fetchErr.message)
+      if (gen !== generation) return
+      if (data) {
+        const authoritative = settingsFromRow(data, mockSettings)
+        baseNotifications = authoritative.notifications
+        loaded = true
+      }
+    }
+
+    const merged = {
+      ...baseNotifications,
+      [key]: { ...baseNotifications[key], [channel]: value },
+    }
+    const row = settingsToRow({ ...cache, notifications: merged })
+    const { error } = await supabase
+      .from("settings")
+      .update({ notifications: row.notifications })
+      .not("user_id", "is", null)
+    if (error) throw new Error(error.message)
+    if (gen === generation) {
+      cache = { ...cache, notifications: merged }
+      publish()
+    }
   })
 }
 
 /** Forgets the loaded row so the next account does not inherit it. */
 export function resetSettings() {
   generation += 1
+  mutationSeq += 1
+  pendingWrites = 0
+  needsResync = false
+  writeQueue = Promise.resolve()
   inFlight = null
   cache = mockSettings
   loaded = false

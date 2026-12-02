@@ -107,11 +107,19 @@ export function monthBucketsForYear(
  * Buckets a pre-filtered set by month, dropping to days when the range covers
  * less than two months — a single-point chart tells you nothing.
  */
-export function autoBuckets(entries: Entry[], now = new Date()): StatBucket[] {
+export function autoBuckets(entries: Entry[], rangeEnd?: Date): StatBucket[] {
   if (entries.length === 0) return []
-  const times = entries.map((entry) => new Date(entry.datetime).getTime())
+  const times = entries
+    .map((entry) => new Date(entry.datetime).getTime())
+    .filter((t) => Number.isFinite(t))
+  if (times.length === 0) return []
   const from = new Date(Math.min(...times))
-  const to = new Date(Math.max(...times, now.getTime() - 0))
+  const maxEntry = Math.max(...times)
+  const to = new Date(
+    rangeEnd && Number.isFinite(rangeEnd.getTime())
+      ? Math.max(maxEntry, rangeEnd.getTime())
+      : maxEntry
+  )
 
   const monthSpan =
     (to.getFullYear() - from.getFullYear()) * 12 +

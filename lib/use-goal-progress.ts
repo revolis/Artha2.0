@@ -14,7 +14,7 @@
 import * as React from "react"
 
 import { useEntries } from "@/lib/local-store"
-import { getNetAmount } from "@/lib/mock-data"
+import { getNetAmount } from "@/lib/entry-math"
 import type { Currency, Entry, Goal } from "@/lib/types"
 import { useMoney } from "@/lib/use-money"
 
@@ -68,8 +68,13 @@ export function goalAchievedUsd(goal: Goal, entries: Entry[]): number {
   const tracked = entries.filter(
     (entry) => inPeriod(entry) && entry.category === goal.trackCategory
   )
-  const isPLCategory = tracked.some(
-    (entry) => entry.type === "profit" || entry.type === "loss"
+  // Classify whether a category is P&L across the full ledger history so a
+  // fee/tax booked before the first profit/loss in a new goal period is never
+  // miscounted as positive gross progress.
+  const isPLCategory = entries.some(
+    (entry) =>
+      entry.category === goal.trackCategory &&
+      (entry.type === "profit" || entry.type === "loss")
   )
 
   const total = tracked.reduce((sum, entry) => {

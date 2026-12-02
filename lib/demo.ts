@@ -22,6 +22,10 @@ export const DEMO_PASSWORD = "ArthaLiveDemo2026"
 /** The demo account's id, so the app can tell when it is being toured. */
 export const DEMO_USER_ID = "d3300000-0000-4000-8000-000000000001"
 
+export function isDemoUserId(userId: string | null | undefined): boolean {
+  return userId === DEMO_USER_ID
+}
+
 /** Signs in as the demo account. Throws so the caller can say what went wrong. */
 export async function enterDemo(): Promise<void> {
   const supabase = createClient()

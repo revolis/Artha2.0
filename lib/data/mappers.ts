@@ -35,7 +35,8 @@ import type {
 } from "@/lib/types"
 
 type EntryRow = Tables<"entries"> & {
-  entry_attachments?: { name: string; storage_path: string | null }[] | null
+  entry_attachments?:
+    { id?: string; name: string; storage_path: string | null }[] | null
 }
 
 /**
@@ -50,6 +51,7 @@ function toLocalDateTime(value: string): string {
 export function entryFromRow(row: EntryRow): Entry {
   const attachments: EntryAttachment[] = (row.entry_attachments ?? []).map(
     (item) => ({
+      ...(item.id ? { id: item.id } : {}),
       name: item.name,
       path: item.storage_path ?? undefined,
     })
@@ -241,7 +243,6 @@ export function profileToRow(profile: UserProfile) {
   return {
     username: profile.username || null,
     name: profile.name,
-    email: profile.email,
     avatar_path: profile.avatarPath ?? null,
     avatar_id: profile.avatarId ?? null,
     bio: profile.bio ?? null,
@@ -345,7 +346,9 @@ export function loanToRow(loan: Loan) {
     reminder_date: loan.reminderDate ?? null,
     monthly_reminder_day: loan.monthlyReminderDay ?? null,
     include_in_monthly_digest: loan.includeInMonthlyDigest,
-    last_reminded_on: loan.lastRemindedOn ?? null,
+    // `last_reminded_on` is owned exclusively by the server cron job; omitting
+    // it from client upserts ensures editing a loan in a pre-cron tab never
+    // overwrites a recorded reminder date back to NULL.
   }
 }
 

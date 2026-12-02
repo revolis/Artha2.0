@@ -15,6 +15,7 @@ import type { IconSvgElement } from "@hugeicons/react"
 
 import { NavIcon } from "@/components/layout/nav-icon"
 import { NavIconButton } from "@/components/layout/nav-icon-button"
+import { getEntryYear } from "@/lib/entry-math"
 import { formatNativeMoney, getLoanMetrics } from "@/lib/loans"
 import { NAV_ITEMS } from "@/lib/nav-config"
 import { getOutlayMetrics } from "@/lib/outlays"
@@ -22,6 +23,7 @@ import { useEntryData } from "@/lib/use-entry-data"
 import { useLoans } from "@/lib/use-loans"
 import { useMoney } from "@/lib/use-money"
 import { useOutlays } from "@/lib/use-outlays"
+import { useSelectedYear } from "@/lib/use-selected-year"
 import { cn } from "@/lib/utils"
 
 interface SearchResult {
@@ -30,6 +32,7 @@ interface SearchResult {
   title: string
   subtitle?: string
   href: string
+  year?: number
   icon: IconSvgElement
 }
 
@@ -43,19 +46,23 @@ const GROUP_ORDER = [
   "Tags",
 ]
 
-/** Search that lives in the header and opens out over the breadcrumb. */
-export function NavSearch() {
+/**
+ * Mounted ONLY while the search bar is open so opening unrelated routes never
+ * eagerly fetches `loans` or isolated `outlays` tables from Supabase.
+ */
+function NavSearchOpen({ onClose }: { onClose: () => void }) {
   const router = useRouter()
   const { formatMoney, privacyMode } = useMoney()
   const { entries, sources, categoryOptions, tagOptions } = useEntryData()
   const { loans } = useLoans()
   const { outlays } = useOutlays()
+  const [, setSelectedYear] = useSelectedYear()
 
-  const [open, setOpen] = React.useState(false)
   const [query, setQuery] = React.useState("")
   const [active, setActive] = React.useState(0)
   const rootRef = React.useRef<HTMLDivElement>(null)
   const inputRef = React.useRef<HTMLInputElement>(null)
+  const listId = React.useId()
 
   const sourceById = React.useMemo(
     () => new Map(sources.map((source) => [source.id, source])),
@@ -131,7 +138,7 @@ export function NavSearch() {
         entry.type,
         source?.name,
         ...entry.tags,
-        String(entry.amount),
+        ...(privacyMode ? [] : [String(entry.amount)]),
       ]
         .filter(Boolean)
         .join(" ")
@@ -139,13 +146,15 @@ export function NavSearch() {
 
       if (!haystack.includes(q)) continue
 
+      const entryYear = getEntryYear(entry)
       const term = entry.note || entry.category || entry.type
       found.push({
         id: `entry-${entry.id}`,
         group: "Entries",
         title: entry.note || entry.category || "Entry",
         subtitle: `${entry.datetime.slice(0, 10)} · ${formatMoney(entry.amount, "USD")}${source ? ` · ${source.name}` : ""}`,
-        href: `/entries?q=${encodeURIComponent(term)}`,
+        href: `/entries?q=${encodeURIComponent(term)}&year=${entryYear}`,
+        year: entryYear,
         icon: ArrowDataTransferHorizontalIcon,
       })
     }
@@ -195,6 +204,8 @@ export function NavSearch() {
         financialLabel = `${formatNativeMoney(metrics.breakEvenRemaining, outlay.currency, privacyMode)} to break even`
       } else if (privacyMode) {
         financialLabel = `Net ${formatNativeMoney(metrics.netProfit, outlay.currency, true)}`
+      } else if (metrics.totalInvested === 0 && metrics.totalReturned > 0) {
+        financialLabel = `Pure Upside · +${formatNativeMoney(metrics.totalReturned, outlay.currency, false)}`
       } else {
         const netSign = metrics.netProfit > 0 ? "+" : ""
         const roiSign = metrics.roiPct > 0 ? "+" : ""
@@ -211,7 +222,6 @@ export function NavSearch() {
       })
     }
 
-    // A handful from each group, in a stable order, so nothing swamps the list.
     return GROUP_ORDER.flatMap((group) =>
       found.filter((item) => item.group === group).slice(0, 5)
     )
@@ -228,44 +238,27 @@ export function NavSearch() {
     privacyMode,
   ])
 
-  const close = React.useCallback(() => {
-    setOpen(false)
-    setQuery("")
-    setActive(0)
-  }, [])
-
   function go(result: SearchResult) {
-    close()
+    if (result.year !== undefined) {
+      setSelectedYear(result.year)
+    }
+    onClose()
     router.push(result.href)
   }
 
-  // Focus on open, and close again on a click anywhere outside.
   React.useEffect(() => {
-    if (!open) return
     inputRef.current?.focus()
 
     function onPointerDown(event: PointerEvent) {
-      if (!rootRef.current?.contains(event.target as Node)) close()
+      if (!rootRef.current?.contains(event.target as Node)) onClose()
     }
     document.addEventListener("pointerdown", onPointerDown)
     return () => document.removeEventListener("pointerdown", onPointerDown)
-  }, [open, close])
-
-  // ⌘K / Ctrl+K from anywhere in the app.
-  React.useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key.toLowerCase() === "k" && (event.metaKey || event.ctrlKey)) {
-        event.preventDefault()
-        setOpen(true)
-      }
-    }
-    window.addEventListener("keydown", onKeyDown)
-    return () => window.removeEventListener("keydown", onKeyDown)
-  }, [])
+  }, [onClose])
 
   function onInputKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
     if (event.key === "Escape") {
-      close()
+      onClose()
       return
     }
     if (results.length === 0) return
@@ -282,8 +275,6 @@ export function NavSearch() {
     }
   }
 
-  // Grouped for display, but each item keeps its index in the flat list so
-  // arrow-key navigation runs straight through the sections.
   const groups = GROUP_ORDER.map((group) => ({
     group,
     items: results
@@ -291,58 +282,51 @@ export function NavSearch() {
       .filter((entry) => entry.result.group === group),
   })).filter((section) => section.items.length > 0)
 
-  return (
-    <div ref={rootRef} className="relative">
-      <div
-        data-open={open}
-        className={cn(
-          "flex h-9 items-center overflow-hidden rounded-xl",
-          "transition-[width,background-color,box-shadow] duration-300 ease-out",
-          open
-            ? "w-[min(24rem,55vw)] border bg-muted/50 pr-1 pl-2.5 shadow-sm"
-            : "w-9"
-        )}
-      >
-        {open ? (
-          <Search className="size-[18px] shrink-0 text-muted-foreground" />
-        ) : (
-          <NavIconButton label="Search" onClick={() => setOpen(true)}>
-            <Search />
-          </NavIconButton>
-        )}
+  const showResults = query.trim().length > 0
 
+  return (
+    <div
+      ref={rootRef}
+      className="fixed inset-x-3 top-2.5 z-50 sm:relative sm:inset-auto sm:top-auto sm:z-auto"
+    >
+      <div
+        data-open="true"
+        className="flex h-9 w-full items-center overflow-hidden rounded-xl border bg-background pr-1 pl-2.5 shadow-sm sm:w-[min(24rem,46vw)] sm:bg-muted/50"
+      >
+        <Search className="size-[18px] shrink-0 text-muted-foreground" />
         <input
           ref={inputRef}
           type="text"
+          role="combobox"
+          aria-expanded={showResults}
+          aria-controls={showResults ? listId : undefined}
+          aria-autocomplete="list"
           value={query}
           placeholder="Search entries, categories, pages…"
           aria-label="Search"
-          tabIndex={open ? 0 : -1}
           onChange={(event) => {
             setQuery(event.target.value)
             setActive(0)
           }}
           onKeyDown={onInputKeyDown}
-          className={cn(
-            "h-full min-w-0 flex-1 bg-transparent px-2 text-sm outline-none placeholder:text-muted-foreground",
-            !open && "pointer-events-none w-0 opacity-0"
-          )}
+          className="h-full min-w-0 flex-1 bg-transparent px-2 text-sm outline-none placeholder:text-muted-foreground"
         />
-
-        {open ? (
-          <button
-            type="button"
-            aria-label="Close search"
-            onClick={close}
-            className="flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-          >
-            <X className="size-4" />
-          </button>
-        ) : null}
+        <button
+          type="button"
+          aria-label="Close search"
+          onClick={onClose}
+          className="flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        >
+          <X className="size-4" />
+        </button>
       </div>
 
-      {open && query.trim() ? (
-        <div className="absolute top-11 right-0 z-50 w-[min(26rem,80vw)] animate-in overflow-hidden rounded-xl border bg-popover p-1 shadow-lg duration-200 fade-in-0 zoom-in-95">
+      {showResults ? (
+        <div
+          id={listId}
+          role="listbox"
+          className="absolute top-11 right-0 left-0 z-50 animate-in overflow-hidden rounded-xl border bg-popover p-1 shadow-lg duration-200 fade-in-0 zoom-in-95 sm:left-auto sm:w-[min(26rem,80vw)]"
+        >
           {results.length === 0 ? (
             <p className="px-3 py-6 text-center text-sm text-muted-foreground">
               Nothing matches “{query.trim()}”.
@@ -358,6 +342,8 @@ export function NavSearch() {
                     <button
                       key={result.id}
                       type="button"
+                      role="option"
+                      aria-selected={index === active}
                       onMouseEnter={() => setActive(index)}
                       onClick={() => go(result)}
                       className={cn(
@@ -384,6 +370,39 @@ export function NavSearch() {
           )}
         </div>
       ) : null}
+    </div>
+  )
+}
+
+/** Search that lives in the header and opens out over the breadcrumb. */
+export function NavSearch() {
+  const [open, setOpen] = React.useState(false)
+
+  const close = React.useCallback(() => setOpen(false), [])
+
+  // ⌘K / Ctrl+K toggles search from anywhere in the app.
+  React.useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key.toLowerCase() === "k" && (event.metaKey || event.ctrlKey)) {
+        event.preventDefault()
+        setOpen((prev) => !prev)
+      }
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [])
+
+  if (open) {
+    return <NavSearchOpen onClose={close} />
+  }
+
+  return (
+    <div className="relative">
+      <div className="flex h-9 w-9 items-center overflow-hidden rounded-xl">
+        <NavIconButton label="Search" onClick={() => setOpen(true)}>
+          <Search />
+        </NavIconButton>
+      </div>
     </div>
   )
 }

@@ -55,7 +55,7 @@ import {
   type PerformanceRow,
   type TrendPoint,
 } from "@/lib/analytics"
-import { getEntryYear, getNetAmount } from "@/lib/mock-data"
+import { getEntryYear, getNetAmount } from "@/lib/entry-math"
 import { useMoney } from "@/lib/use-money"
 import { monthBucketsForYear, toStatPoints, trendOf } from "@/lib/stat-series"
 import { useEntryData } from "@/lib/use-entry-data"

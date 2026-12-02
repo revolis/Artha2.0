@@ -55,6 +55,9 @@ export function createRemoteStore<T extends { id: string }>(options: {
   let inFlight: Promise<void> | null = null
   let generation = 0
   let mutationSeq = 0
+  let pendingWrites = 0
+  let needsResync = false
+  let writeQueue: Promise<void> = Promise.resolve()
 
   const listeners = new Set<() => void>()
   // A new object per change, so useSyncExternalStore sees a new snapshot.
@@ -83,6 +86,7 @@ export function createRemoteStore<T extends { id: string }>(options: {
   async function load() {
     if (inFlight) return inFlight
     const gen = generation
+    const loadMutationSeq = mutationSeq
     status = "loading"
     error = null
     publish()
@@ -93,9 +97,26 @@ export function createRemoteStore<T extends { id: string }>(options: {
         // rather than failing, and this store would file that as a good load.
         await sessionReady()
         if (gen !== generation) return
-        const fetched = await options.fetchAll()
+        let fetched = await options.fetchAll()
         if (gen !== generation) return
-        items = fetched
+
+        // If an optimistic mutation started while fetchAll() was in flight,
+        // applying `fetched` would clobber newer client writes. Wait for the
+        // queued writes to settle and refetch once if nothing else queued.
+        if (mutationSeq !== loadMutationSeq || pendingWrites > 0) {
+          await writeQueue
+          if (gen !== generation) return
+          if (pendingWrites === 0) {
+            const settledSeq = mutationSeq
+            fetched = await options.fetchAll()
+            if (gen !== generation) return
+            if (mutationSeq === settledSeq && pendingWrites === 0) {
+              items = fetched
+            }
+          }
+        } else {
+          items = fetched
+        }
         status = "ready"
       } catch (cause) {
         if (gen !== generation) return
@@ -130,12 +151,26 @@ export function createRemoteStore<T extends { id: string }>(options: {
     const next = updater(previous)
     if (next === previous) return
     const seq = ++mutationSeq
+    pendingWrites += 1
     items = next
     error = null
     publish()
 
-    try {
+    // Serialize writes per store so rapid back-to-back mutations (e.g. double
+    // clicks or bulk actions) cannot overlap DB requests or collide on PKs.
+    const runPersist = async () => {
+      if (gen !== generation) return
       await options.persist(next, previous)
+    }
+
+    const task = writeQueue.then(runPersist, runPersist)
+    writeQueue = task.then(
+      () => {},
+      () => {}
+    )
+
+    try {
+      await task
     } catch (cause) {
       if (gen !== generation) throw cause
       error = cause instanceof Error ? cause.message : "Could not save."
@@ -144,11 +179,20 @@ export function createRemoteStore<T extends { id: string }>(options: {
         publish()
       } else {
         // A newer mutation ran on top of this optimistic snapshot; rolling back
-        // to `previous` would clobber it. Resync authoritative state instead.
+        // to `previous` would clobber it. Resync authoritative state once the
+        // queued writes drain.
+        needsResync = true
         publish()
-        void load()
       }
       throw cause
+    } finally {
+      if (gen === generation) {
+        pendingWrites = Math.max(0, pendingWrites - 1)
+        if (pendingWrites === 0 && needsResync) {
+          needsResync = false
+          void load()
+        }
+      }
     }
   }
 
@@ -162,6 +206,9 @@ export function createRemoteStore<T extends { id: string }>(options: {
   function reset() {
     generation += 1
     mutationSeq += 1
+    pendingWrites = 0
+    needsResync = false
+    writeQueue = Promise.resolve()
     inFlight = null
     items = EMPTY
     status = "idle"

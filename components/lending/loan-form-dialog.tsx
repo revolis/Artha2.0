@@ -141,7 +141,7 @@ export function LoanFormDialog({
   paymentMethodOptions,
   onSave,
 }: LoanFormDialogProps) {
-  const { displayCurrency, formatMoney } = useMoney()
+  const { displayCurrency, formatMoney, privacyMode } = useMoney()
 
   const [direction, setDirection] = React.useState<LoanDirection>(
     loan?.direction ?? defaultDirection
@@ -226,21 +226,36 @@ export function LoanFormDialog({
   const fileInputRef = React.useRef<HTMLInputElement>(null)
   const uploadedHere = React.useRef<string[]>([])
   const wasSaved = React.useRef(false)
+  const mountedRef = React.useRef(true)
+
+  React.useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      if (!wasSaved.current && uploadedHere.current.length > 0) {
+        void removeLoanAttachmentObjects(uploadedHere.current)
+        uploadedHere.current = []
+      }
+    }
+  }, [])
 
   const principal = Number(principalText.replace(/[^0-9.]/g, ""))
   const safePrincipal =
     Number.isFinite(principal) && principal > 0 ? round2(principal) : 0
-  const interestRate = Number(interestRateText.replace(/[^0-9.]/g, ""))
-  const safeRate =
-    Number.isFinite(interestRate) && interestRate > 0 ? interestRate : 0
-  const flatInterest = Number(flatInterestText.replace(/[^0-9.]/g, ""))
-  const safeFlat =
-    Number.isFinite(flatInterest) && flatInterest > 0 ? round2(flatInterest) : 0
+  const interestRateRaw = interestRateText.replace(/[^0-9.]/g, "")
+  const interestRate = interestRateRaw ? Number(interestRateRaw) : 0
+  const rateInBounds =
+    Number.isFinite(interestRate) && interestRate >= 0 && interestRate <= 1000
+  const safeRate = rateInBounds ? interestRate : 0
+  const flatInterestRaw = flatInterestText.replace(/[^0-9.]/g, "")
+  const flatInterest = flatInterestRaw ? Number(flatInterestRaw) : 0
+  const flatInBounds = Number.isFinite(flatInterest) && flatInterest >= 0
+  const safeFlat = flatInBounds ? round2(flatInterest) : 0
 
   const dateInvalid = Boolean(dueDate && startDate && dueDate < startDate)
   const interestValid =
     interestType === "none" ||
-    (interestType === "flat" ? safeFlat >= 0 : safeRate >= 0)
+    (interestType === "flat" ? flatInBounds : rateInBounds)
 
   const canSave =
     Boolean(counterpartyName?.trim()) &&
@@ -310,23 +325,30 @@ export function LoanFormDialog({
     for (const file of files) {
       try {
         const uploaded = await uploadLoanAttachment(file)
+        if (!mountedRef.current) {
+          if (uploaded.path) void removeLoanAttachmentObjects([uploaded.path])
+          continue
+        }
         added.push(uploaded)
         if (uploaded.path) uploadedHere.current.push(uploaded.path)
       } catch (error) {
-        setAttachError(
-          error instanceof Error
-            ? error.message
-            : "Could not upload that attachment."
-        )
+        if (mountedRef.current) {
+          setAttachError(
+            error instanceof Error
+              ? error.message
+              : "Could not upload that attachment."
+          )
+        }
       }
     }
+    if (!mountedRef.current) return
     setUploading(false)
     if (added.length === 0) return
 
     setAttachments((prev) => {
-      const byName = new Map(prev.map((item) => [item.name, item]))
-      for (const item of added) byName.set(item.name, item)
-      return [...byName.values()]
+      const byId = new Map(prev.map((item) => [item.id, item]))
+      for (const item of added) byId.set(item.id, item)
+      return [...byId.values()]
     })
   }
 
@@ -371,7 +393,7 @@ export function LoanFormDialog({
       startDate,
       dueDate: dueDate || undefined,
       settledAt:
-        status === "settled" || status === "forgiven"
+        status === "settled" || status === "forgiven" || status === "defaulted"
           ? (loan?.settledAt ?? localIsoDay())
           : undefined,
       status,
@@ -534,6 +556,7 @@ export function LoanFormDialog({
               <Select
                 items={CURRENCY_OPTIONS}
                 value={currency}
+                disabled={Boolean(loan && loan.repayments.length > 0)}
                 onValueChange={(v) => setCurrency(v as Currency)}
               >
                 <SelectTrigger id="loan-currency">
@@ -549,6 +572,11 @@ export function LoanFormDialog({
                   </SelectGroup>
                 </SelectContent>
               </Select>
+              {loan && loan.repayments.length > 0 ? (
+                <FieldDescription>
+                  Locked once repayments are recorded.
+                </FieldDescription>
+              ) : null}
             </Field>
 
             <Field className="sm:col-span-2">
@@ -709,7 +737,7 @@ export function LoanFormDialog({
               <div className="flex flex-col gap-0.5">
                 <span className="text-muted-foreground">Principal</span>
                 <span className="text-sm font-semibold tabular-nums">
-                  {formatNativeMoney(safePrincipal, currency, false)}
+                  {formatNativeMoney(safePrincipal, currency, privacyMode)}
                 </span>
               </div>
               <div className="flex flex-col gap-0.5">
@@ -721,13 +749,13 @@ export function LoanFormDialog({
                       : "Est. (1 year)"}
                 </span>
                 <span className="text-sm font-semibold tabular-nums">
-                  {formatNativeMoney(previewInterest, currency, false)}
+                  {formatNativeMoney(previewInterest, currency, privacyMode)}
                 </span>
               </div>
               <div className="flex flex-col gap-0.5">
                 <span className="text-muted-foreground">Total expected</span>
                 <span className="text-sm font-semibold tabular-nums">
-                  {formatNativeMoney(previewTotal, currency, false)}
+                  {formatNativeMoney(previewTotal, currency, privacyMode)}
                 </span>
                 {currency !== displayCurrency ? (
                   <span className="text-[11px] text-muted-foreground tabular-nums">
@@ -810,7 +838,9 @@ export function LoanFormDialog({
               />
             </Field>
             <Field>
-              <FieldLabel htmlFor="loan-witness">Witness / Guarantor</FieldLabel>
+              <FieldLabel htmlFor="loan-witness">
+                Witness / Guarantor
+              </FieldLabel>
               <Input
                 id="loan-witness"
                 placeholder="Optional name"

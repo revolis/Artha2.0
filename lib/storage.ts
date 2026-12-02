@@ -21,6 +21,7 @@ function key(bucket: string, path: string) {
 // an image would ask the server for a new one.
 const cache = new Map<string, { url: string; expiresAt: number }>()
 const inFlight = new Map<string, Promise<string | null>>()
+let generation = 0
 
 /** A displayable URL for a stored object, or null if it cannot be read. */
 export async function signedUrl(
@@ -28,6 +29,7 @@ export async function signedUrl(
   path: string
 ): Promise<string | null> {
   const id = key(bucket, path)
+  const gen = generation
 
   const cached = cache.get(id)
   if (cached && cached.expiresAt - Date.now() > RENEW_MARGIN_MS) {
@@ -45,18 +47,23 @@ export async function signedUrl(
       const { data, error } = await supabase.storage
         .from(bucket)
         .createSignedUrl(path, SIGNED_TTL_SECONDS)
-      if (error || !data) return null
+      if (error || !data || gen !== generation) return null
       cache.set(id, {
         url: data.signedUrl,
         expiresAt: Date.now() + SIGNED_TTL_SECONDS * 1000,
       })
       return data.signedUrl
-    } finally {
-      inFlight.delete(id)
+    } catch {
+      return null
     }
   })()
 
   inFlight.set(id, request)
+  void request.finally(() => {
+    if (inFlight.get(id) === request) {
+      inFlight.delete(id)
+    }
+  })
   return request
 }
 
@@ -74,9 +81,13 @@ export async function removeObjects(
   const wanted = paths.filter(Boolean)
   if (wanted.length === 0) return
 
-  const supabase = createClient()
-  await supabase.storage.from(bucket).remove(wanted)
   for (const path of wanted) cache.delete(key(bucket, path))
+  try {
+    const supabase = createClient()
+    await supabase.storage.from(bucket).remove(wanted)
+  } catch {
+    // Cleanup is best-effort after Postgres has already committed.
+  }
 }
 
 /**
@@ -120,6 +131,7 @@ export async function uploadBinaryObject(
 
 /** Forgets every signed link — on sign-out, since they outlive the session. */
 export function clearSignedUrls() {
+  generation += 1
   cache.clear()
   inFlight.clear()
 }

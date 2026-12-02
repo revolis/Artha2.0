@@ -82,6 +82,7 @@ export interface P2PDetails {
 // An image attached to an entry. The picture itself is in Storage; this is the
 // name to show and where to find it.
 export interface EntryAttachment {
+  id?: string
   name: string
   /**
    * Object path in the private entry-attachments bucket. Absent on seed rows

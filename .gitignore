@@ -39,3 +39,6 @@ next-env.d.ts
 
 # One-off export used to copy the schema out of Supabase.
 migrations-export.csv
+
+# Local Supabase CLI state (contains project/org refs and pooler URLs).
+supabase/.temp/

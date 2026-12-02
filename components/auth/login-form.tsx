@@ -19,14 +19,7 @@ import {
 } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { isEmail, signInWithPassword } from "@/lib/auth-flow"
-
-function sanitizeNext(value: string): string {
-  return value.startsWith("/") &&
-    !value.startsWith("//") &&
-    !value.startsWith("/\\")
-    ? value
-    : "/dashboard"
-}
+import { sanitizeNext } from "@/lib/links"
 
 export function LoginForm() {
   const router = useRouter()
@@ -39,6 +32,12 @@ export function LoginForm() {
 
   const handleNextChange = React.useCallback((value: string) => {
     setNext(sanitizeNext(value))
+  }, [])
+
+  const handleErrorParam = React.useCallback((value: string) => {
+    if (value === "callback") {
+      setError("Google sign-in couldn't be completed. Please try again.")
+    }
   }, [])
 
   const safeNext = sanitizeNext(next)
@@ -87,6 +86,7 @@ export function LoginForm() {
           otherwise wrap the whole screen. */}
       <React.Suspense fallback={null}>
         <QueryParamSync name="next" onChange={handleNextChange} />
+        <QueryParamSync name="error" onChange={handleErrorParam} />
       </React.Suspense>
 
       <GoogleButton label="Continue with Google" next={safeNext} />

@@ -24,7 +24,7 @@ import {
   getAvgMonthlyIncome,
   getEntryYear,
   getNetAmount,
-} from "@/lib/mock-data"
+} from "@/lib/entry-math"
 import { goalCoversYear } from "@/lib/goals"
 import { useSettings } from "@/lib/use-settings"
 import { CURRENT_YEAR, useSelectedYear } from "@/lib/use-selected-year"

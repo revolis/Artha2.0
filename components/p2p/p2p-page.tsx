@@ -57,7 +57,7 @@ import { StatCard } from "@/components/stats/stat-card"
 import { useMoney } from "@/lib/use-money"
 import { autoBuckets, toStatPoints, trendOf } from "@/lib/stat-series"
 import { newId } from "@/lib/id"
-import { getEntryYear } from "@/lib/mock-data"
+import { getEntryYear } from "@/lib/entry-math"
 import { useEntryData } from "@/lib/use-entry-data"
 import type { Entry } from "@/lib/types"
 import { tagStyle } from "@/lib/tag-colors"
@@ -654,6 +654,7 @@ export function P2PPage() {
       <EntryFormDialog
         key={dialogOpen ? (editing?.id ?? "create") : "closed"}
         entry={editing}
+        defaultType="p2p"
         open={dialogOpen}
         onOpenChange={(open) => {
           setDialogOpen(open)

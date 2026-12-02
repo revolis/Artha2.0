@@ -115,7 +115,11 @@ export function GoalFormDialog({
 
   const targetAmount = Number(amountText.replace(/[^0-9.]/g, ""))
   const validPeriod = preset !== "custom" || (!!from && !!to && from <= to)
-  const canSave = name.trim().length > 0 && targetAmount > 0 && validPeriod
+  const canSave =
+    name.trim().length > 0 &&
+    Number.isFinite(targetAmount) &&
+    targetAmount > 0 &&
+    validPeriod
 
   function handleSave() {
     if (!canSave) return

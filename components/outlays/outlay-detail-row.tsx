@@ -183,7 +183,7 @@ export function OutlayDetailRow({
                   <span
                     className={cn(
                       "text-sm font-semibold tabular-nums",
-                      metrics.roiPct > 0
+                      metrics.isPureUpside || metrics.roiPct > 0
                         ? "text-success"
                         : metrics.roiPct < 0
                           ? "text-destructive"
@@ -192,12 +192,16 @@ export function OutlayDetailRow({
                   >
                     {privacyMode
                       ? PRIVACY_MASK
-                      : `${metrics.roiPct > 0 ? "+" : ""}${metrics.roiPct.toFixed(1)}%`}
+                      : metrics.isPureUpside
+                        ? "Pure Upside"
+                        : `${metrics.roiPct > 0 ? "+" : ""}${metrics.roiPct.toFixed(1)}%`}
                   </span>
                   <span className="text-[11px] text-muted-foreground tabular-nums">
                     {privacyMode
                       ? PRIVACY_MASK
-                      : `${metrics.multiple.toFixed(2)}x return multiple`}
+                      : metrics.isPureUpside
+                        ? "Zero cost basis"
+                        : `${metrics.multiple.toFixed(2)}x return multiple`}
                   </span>
                 </div>
 

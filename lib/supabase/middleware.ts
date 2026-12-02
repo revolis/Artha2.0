@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server"
 import { createServerClient } from "@supabase/ssr"
 
+import { sanitizeNext } from "@/lib/links"
 import type { Database } from "@/lib/supabase/database.types"
 
 /** Routes anyone may see, signed in or not. */
@@ -25,8 +26,13 @@ const PUBLIC_ROUTES = [
 ]
 
 function isPublic(pathname: string): boolean {
-  return PUBLIC_ROUTES.some(
-    (route) => pathname === route || pathname.startsWith(`${route}/`)
+  // Reject protocol-relative paths like `//dashboard` explicitly; `"/"` must
+  // match only the exact landing route, never `startsWith("//")`.
+  if (pathname.startsWith("//")) return false
+  return PUBLIC_ROUTES.some((route) =>
+    route === "/"
+      ? pathname === "/"
+      : pathname === route || pathname.startsWith(`${route}/`)
   )
 }
 
@@ -51,6 +57,27 @@ function redirectWithCookies(
  * sign the user out on the next navigation.
  */
 export async function updateSession(request: NextRequest) {
+  const { pathname } = request.nextUrl
+
+  // Cron webhooks and the OAuth callback exchange handle their own server
+  // auth; never spend a redundant Auth round-trip on them.
+  if (
+    pathname === "/auth/callback" ||
+    pathname === "/api/cron" ||
+    pathname.startsWith("/api/cron/")
+  ) {
+    return NextResponse.next({ request })
+  }
+
+  // Anonymous visitors with no Supabase auth cookies hitting public pages do
+  // not need a remote getUser() verification call.
+  const hasAuthCookie = request.cookies
+    .getAll()
+    .some((cookie) => cookie.name.startsWith("sb-"))
+  if (!hasAuthCookie && isPublic(pathname)) {
+    return NextResponse.next({ request })
+  }
+
   let response = NextResponse.next({ request })
 
   const supabase = createServerClient<Database>(
@@ -80,11 +107,9 @@ export async function updateSession(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser()
 
-  const { pathname } = request.nextUrl
-
   if (!user && !isPublic(pathname)) {
     const url = request.nextUrl.clone()
-    const next = `${pathname}${request.nextUrl.search}`
+    const next = sanitizeNext(`${pathname}${request.nextUrl.search}`)
     url.pathname = "/login"
     url.search = ""
     // So the user lands back where they were headed once they are in.

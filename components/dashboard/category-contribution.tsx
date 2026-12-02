@@ -20,7 +20,7 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { getPerformanceBreakdown } from "@/lib/analytics"
-import { getEntryYear, getNetAmount } from "@/lib/mock-data"
+import { getEntryYear, getNetAmount } from "@/lib/entry-math"
 import { CURRENCY_SYMBOLS } from "@/lib/rate-data"
 import { PRIVACY_MASK } from "@/lib/money"
 import { useMoney } from "@/lib/use-money"

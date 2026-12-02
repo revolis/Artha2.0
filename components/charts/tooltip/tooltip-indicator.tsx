@@ -1,7 +1,7 @@
 "use client"
 
 import { motion, useSpring } from "motion/react"
-import { useEffect } from "react"
+import { useEffect, useId } from "react"
 import { type SpringConfig, useChartConfig } from "../chart-config-context"
 import { chartCssVars } from "../chart-context"
 import {
@@ -93,10 +93,13 @@ function TooltipIndicatorInner({
   fadeEdges = "both",
   fadeLength = 10,
   animate = true,
-  gradientId = "tooltip-indicator-gradient",
+  gradientId,
   springConfig,
   strokeDasharray,
 }: TooltipIndicatorProps) {
+  const autoId = useId()
+  const resolvedGradientId =
+    gradientId ?? `tooltip-indicator-gradient-${autoId.replace(/:/g, "")}`
   const { tooltipSpring } = useChartConfig()
   const effectiveSpring = springConfig ?? tooltipSpring
 
@@ -175,7 +178,13 @@ function TooltipIndicatorInner({
   return (
     <g>
       <defs>
-        <linearGradient id={gradientId} x1="0%" x2="0%" y1="0%" y2="100%">
+        <linearGradient
+          id={resolvedGradientId}
+          x1="0%"
+          x2="0%"
+          y1="0%"
+          y2="100%"
+        >
           {fadeStops.map((stop) => (
             <stop
               key={stop.offset}
@@ -187,7 +196,7 @@ function TooltipIndicatorInner({
       </defs>
       {animate ? (
         <motion.rect
-          fill={`url(#${gradientId})`}
+          fill={`url(#${resolvedGradientId})`}
           height={height}
           width={pixelWidth}
           x={animatedX}
@@ -195,7 +204,7 @@ function TooltipIndicatorInner({
         />
       ) : (
         <rect
-          fill={`url(#${gradientId})`}
+          fill={`url(#${resolvedGradientId})`}
           height={height}
           width={pixelWidth}
           x={rectX}
