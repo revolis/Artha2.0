@@ -33,6 +33,28 @@ export function OtpStep({
   const [secondsLeft, setSecondsLeft] = React.useState(RESEND_SECONDS)
   const [resending, setResending] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
+  const verifiedTimerRef = React.useRef<number | null>(null)
+  const activeRef = React.useRef(true)
+  const onVerifiedRef = React.useRef(onVerified)
+
+  React.useEffect(() => {
+    onVerifiedRef.current = onVerified
+  }, [onVerified])
+
+  const clearVerifiedTimer = React.useCallback(() => {
+    if (verifiedTimerRef.current !== null) {
+      window.clearTimeout(verifiedTimerRef.current)
+      verifiedTimerRef.current = null
+    }
+  }, [])
+
+  React.useEffect(() => {
+    activeRef.current = true
+    return () => {
+      activeRef.current = false
+      clearVerifiedTimer()
+    }
+  }, [clearVerifiedTimer])
 
   React.useEffect(() => {
     if (secondsLeft <= 0) return
@@ -40,18 +62,36 @@ export function OtpStep({
     return () => window.clearTimeout(timer)
   }, [secondsLeft])
 
-  async function verify(value: string) {
-    try {
-      const ok = await verifyOtp(value, email, { purpose })
-      if (ok) {
-        // Let the cells finish their cascade before the step changes.
-        window.setTimeout(onVerified, 700)
+  const verify = React.useCallback(
+    async (value: string) => {
+      try {
+        const ok = await verifyOtp(value, email, { purpose })
+        if (!activeRef.current) return false
+        if (ok) {
+          // Let the cells finish their cascade before the step changes.
+          clearVerifiedTimer()
+          verifiedTimerRef.current = window.setTimeout(() => {
+            verifiedTimerRef.current = null
+            if (activeRef.current) onVerifiedRef.current()
+          }, 700)
+        }
+        return ok
+      } catch (cause) {
+        if (activeRef.current) {
+          setError(
+            cause instanceof Error ? cause.message : "Something went wrong."
+          )
+        }
+        return false
       }
-      return ok
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Something went wrong.")
-      return false
-    }
+    },
+    [email, purpose, clearVerifiedTimer]
+  )
+
+  function handleBack() {
+    activeRef.current = false
+    clearVerifiedTimer()
+    onBack()
   }
 
   async function resend() {
@@ -90,7 +130,7 @@ export function OtpStep({
         >
           {secondsLeft > 0 ? `Resend code in ${secondsLeft}s` : "Resend code"}
         </Button>
-        <Button variant="ghost" size="sm" onClick={onBack}>
+        <Button variant="ghost" size="sm" onClick={handleBack}>
           Use a different address
         </Button>
       </div>

@@ -15,7 +15,11 @@ import * as React from "react"
 
 import { formatNativeMoney, getLoanMetrics } from "@/lib/loans"
 import { getNetAmount } from "@/lib/mock-data"
-import { createClient } from "@/lib/supabase/client"
+import {
+  createClient,
+  hasSignedInUser,
+  sessionReady,
+} from "@/lib/supabase/client"
 import type {
   AppSettings,
   Currency,
@@ -27,13 +31,7 @@ import type {
 import { useMoney } from "@/lib/use-money"
 
 export type NotificationKind =
-  | "goal"
-  | "entry"
-  | "report"
-  | "rate"
-  | "summary"
-  | "news"
-  | "loan"
+  "goal" | "entry" | "report" | "rate" | "summary" | "news" | "loan"
 
 export interface AppNotification {
   id: string
@@ -51,6 +49,7 @@ const EMPTY: string[] = []
 
 let readCache: string[] = EMPTY
 let loaded = false
+let generation = 0
 let inFlight: Promise<void> | null = null
 const listeners = new Set<() => void>()
 
@@ -68,19 +67,27 @@ function getServerReadSnapshot(): string[] {
 
 async function load() {
   if (inFlight) return inFlight
+  const gen = generation
   inFlight = (async () => {
     try {
+      await sessionReady()
+      if (gen !== generation) return
       const supabase = createClient()
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("notification_reads")
         .select("notification_id")
+      if (gen !== generation) return
       if (data) {
         readCache = data.map((row) => row.notification_id)
         publish()
       }
+      if (!error) {
+        loaded = true
+      }
     } finally {
-      loaded = true
-      inFlight = null
+      if (gen === generation) {
+        inFlight = null
+      }
     }
   })()
   return inFlight
@@ -107,9 +114,14 @@ function writeRead(next: string[], persist: () => PromiseLike<unknown>) {
 
 /** Forgets the read state so the next account does not inherit it. */
 export function resetNotificationReads() {
+  generation += 1
+  inFlight = null
   readCache = EMPTY
   loaded = false
   publish()
+  if (listeners.size > 0 && hasSignedInUser()) {
+    void load()
+  }
 }
 
 /**
@@ -187,7 +199,16 @@ function buildNotifications(
     const percent =
       goal.targetAmount > 0 ? (goal.currentAmount / goal.targetAmount) * 100 : 0
 
-    if (goal.endDate && goal.endDate < today) {
+    if (percent >= 100) {
+      items.push({
+        id: `goal-reached-${goal.id}`,
+        kind: "goal",
+        title: "Goal target reached",
+        body: `${goal.title} reached ${Math.round(percent)}% of its ${formatMoney(goal.targetAmount, goal.currency)} target.`,
+        datetime: goal.endDate && goal.endDate < today ? goal.endDate : today,
+        href: "/goals",
+      })
+    } else if (goal.endDate && goal.endDate < today) {
       items.push({
         id: `goal-late-${goal.id}`,
         kind: "goal",
@@ -211,7 +232,10 @@ function buildNotifications(
   // ---- Large entries -----------------------------------------------------
   const cutoff = isoDay(new Date(now.getTime() - 90 * 86_400_000))
   const bigWins = entries
-    .filter((entry) => entry.type === "profit" && entry.datetime >= cutoff)
+    .filter((entry) => {
+      const day = entry.datetime.slice(0, 10)
+      return entry.type === "profit" && day >= cutoff && day <= today
+    })
     .sort((a, b) => b.amount - a.amount)
     .slice(0, 3)
 
@@ -228,7 +252,10 @@ function buildNotifications(
 
   // ---- Weekly summary ----------------------------------------------------
   const weekStart = isoDay(new Date(now.getTime() - 7 * 86_400_000))
-  const weekEntries = entries.filter((entry) => entry.datetime >= weekStart)
+  const weekEntries = entries.filter((entry) => {
+    const day = entry.datetime.slice(0, 10)
+    return day >= weekStart && day <= today
+  })
   const weekNet = weekEntries.reduce(
     (sum, entry) => sum + getNetAmount(entry),
     0
@@ -352,7 +379,7 @@ function buildNotifications(
 
   return items
     .filter((item) => settings.notifications[KIND_PREFS[item.kind]].inApp)
-    .sort((a, b) => (a.datetime < b.datetime ? 1 : -1))
+    .sort((a, b) => b.datetime.localeCompare(a.datetime))
 }
 
 /** "2h ago", "3 days ago", "12 Mar" — short and readable. */

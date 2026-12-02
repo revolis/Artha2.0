@@ -5,6 +5,7 @@ import NumberFlow from "@number-flow/react"
 
 import { createNotchPath } from "@/components/charts/notch-gauge-shared"
 import { getGoalRawPercent, getGoalSlices, type GoalSlice } from "@/lib/goals"
+import { PRIVACY_MASK } from "@/lib/money"
 import type { Currency, Goal } from "@/lib/types"
 import { useMoney } from "@/lib/use-money"
 import { cn } from "@/lib/utils"
@@ -33,18 +34,28 @@ export const SLICE_FILL: Record<SliceKey, string> = {
 }
 
 /**
- * False on the server and for the first client render, true straight after —
- * gives NumberFlow a 0 to count up from without touching state in an effect.
+ * Three-step mount lifecycle so the 44-notch stagger plays on entrance (keeping
+ * `transitionDelay` active while opacity transitions 0 → 1) and then clears it
+ * once settled so hover dimming responds instantaneously.
  */
-function useHasMounted() {
-  const [mounted, setMounted] = React.useState(false)
+function useIntroState() {
+  const [phase, setPhase] = React.useState<"initial" | "entering" | "settled">(
+    "initial"
+  )
   React.useEffect(() => {
-    // A timer rather than a bare setState so the first paint is committed
-    // before the number starts moving.
-    const timer = window.setTimeout(() => setMounted(true), 60)
-    return () => window.clearTimeout(timer)
+    // A short delay so the first paint is committed before the arc and numbers
+    // begin animating in.
+    const enterTimer = window.setTimeout(() => setPhase("entering"), 60)
+    const settleTimer = window.setTimeout(
+      () => setPhase("settled"),
+      60 + TOTAL_NOTCHES * 12 + 320
+    )
+    return () => {
+      window.clearTimeout(enterTimer)
+      window.clearTimeout(settleTimer)
+    }
   }, [])
-  return mounted
+  return { mounted: phase !== "initial", staggering: phase === "entering" }
 }
 
 interface NotchDatum {
@@ -143,7 +154,7 @@ function GaugeCenter({
     <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-[22%] text-center">
       <span className="text-xl font-bold text-foreground tabular-nums sm:text-2xl">
         {masked ? (
-          "••••••"
+          PRIVACY_MASK
         ) : ready ? (
           <NumberFlow value={shown} format={moneyFormat} isolate willChange />
         ) : (
@@ -192,7 +203,7 @@ export function GoalGauge({
   // values during hydration, so server and client agree on the first render
   // and the stored settings arrive on the next one.
   const { displayCurrency, privacyMode } = useMoney()
-  const mounted = useHasMounted()
+  const { mounted, staggering } = useIntroState()
 
   const rawPercent = getGoalRawPercent(goal)
   const slices = React.useMemo(() => getGoalSlices(goal), [goal])
@@ -308,7 +319,10 @@ export function GoalGauge({
                       notch.slice === "remaining" && hovered !== "remaining"
                       ? 0.85
                       : 1,
-                transitionDelay: mounted ? undefined : `${notch.index * 12}ms`,
+                transitionDelay:
+                  staggering && hovered === null
+                    ? `${notch.index * 12}ms`
+                    : undefined,
                 transformBox: "fill-box",
                 transformOrigin: "center",
               }}

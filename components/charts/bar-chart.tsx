@@ -99,6 +99,63 @@ export interface BarChartProps {
 
 const DEFAULT_MARGIN: Margin = { top: 40, right: 40, bottom: 40, left: 40 }
 
+function resolveBarValueDomain(
+  data: Record<string, unknown>[],
+  dataKeys: string[],
+  stacked: boolean
+): [number, number] {
+  let minVal = 0
+  let maxVal = 0
+
+  if (stacked) {
+    for (const d of data) {
+      let posSum = 0
+      let negSum = 0
+      for (const key of dataKeys) {
+        const value = d[key]
+        if (typeof value === "number" && Number.isFinite(value)) {
+          if (value > 0) {
+            posSum += value
+          } else if (value < 0) {
+            negSum += value
+          }
+        }
+      }
+      if (posSum > maxVal) {
+        maxVal = posSum
+      }
+      if (negSum < minVal) {
+        minVal = negSum
+      }
+    }
+  } else {
+    for (const d of data) {
+      for (const key of dataKeys) {
+        const value = d[key]
+        if (typeof value === "number" && Number.isFinite(value)) {
+          if (value > maxVal) {
+            maxVal = value
+          }
+          if (value < minVal) {
+            minVal = value
+          }
+        }
+      }
+    }
+  }
+
+  if (minVal === 0 && maxVal === 0) {
+    return [0, 100 * 1.1]
+  }
+  if (minVal === 0) {
+    return [0, maxVal * 1.1]
+  }
+  if (maxVal === 0) {
+    return [minVal * 1.1, 0]
+  }
+  return [minVal * 1.1, maxVal * 1.1]
+}
+
 // Extract bar configs from children synchronously
 function extractBarConfigs(children: ReactNode): LineConfig[] {
   const configs: LineConfig[] = []
@@ -247,47 +304,26 @@ const ChartCore = memo(function ChartCore({
   // Band width for bars - use prop if provided, otherwise use scale's bandwidth
   const bandWidth = barWidthProp ?? categoryScale.bandwidth()
 
-  // Compute max value considering stacking
-  const maxValue = useMemo(() => {
-    if (stacked) {
-      // For stacked bars, sum all values at each data point
-      let max = 0
-      for (const d of data) {
-        let sum = 0
-        for (const line of lines) {
-          const value = d[line.dataKey]
-          if (typeof value === "number") {
-            sum += value
-          }
-        }
-        if (sum > max) {
-          max = sum
-        }
-      }
-      return max || 100
-    }
-    // For grouped bars, find max single value
-    let max = 0
-    for (const line of lines) {
-      for (const d of data) {
-        const value = d[line.dataKey]
-        if (typeof value === "number" && value > max) {
-          max = value
-        }
-      }
-    }
-    return max || 100
-  }, [data, lines, stacked])
+  // Compute value domain considering stacking and negative values
+  const valueDomain = useMemo(
+    () =>
+      resolveBarValueDomain(
+        data,
+        lines.map((line) => line.dataKey),
+        stacked
+      ),
+    [data, lines, stacked]
+  )
 
   // Value scale (linear) - for the value axis
   const valueScale = useMemo(() => {
     const range = isHorizontal ? [0, innerWidth] : [innerHeight, 0]
     return scaleLinear({
       range,
-      domain: [0, maxValue * 1.1],
+      domain: valueDomain,
       nice: true,
     })
-  }, [innerWidth, innerHeight, maxValue, isHorizontal])
+  }, [innerWidth, innerHeight, valueDomain, isHorizontal])
 
   const yScales = useMemo(() => {
     if (isHorizontal) {
@@ -297,20 +333,10 @@ const ChartCore = memo(function ChartCore({
       lines,
       data,
       innerHeight,
-      resolveDomain: (dataKeys) => {
-        let max = 0
-        for (const d of data) {
-          for (const key of dataKeys) {
-            const value = d[key]
-            if (typeof value === "number" && value > max) {
-              max = value
-            }
-          }
-        }
-        return [0, (max || 100) * 1.1]
-      },
+      resolveDomain: (dataKeys) =>
+        resolveBarValueDomain(data, dataKeys, stacked),
     })
-  }, [data, innerHeight, isHorizontal, lines, valueScale])
+  }, [data, innerHeight, isHorizontal, lines, stacked, valueScale])
 
   const primaryYScale = getPrimaryYScale(yScales, valueScale)
 

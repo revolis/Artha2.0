@@ -3,7 +3,7 @@ import type { Metadata } from "next"
 import { DemoEntry } from "@/components/landing/demo-entry"
 
 export const metadata: Metadata = {
-  title: "Live demo — ARTHA",
+  title: "Live demo",
   description:
     "Explore Artha with three years of sample entries, without signing up.",
 }

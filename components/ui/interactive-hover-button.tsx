@@ -9,10 +9,11 @@ import { cn } from "@/lib/utils"
 export const InteractiveHoverButton = React.forwardRef<
   HTMLButtonElement,
   React.ButtonHTMLAttributes<HTMLButtonElement>
->(({ children, className, ...props }, ref) => {
+>(({ children, className, type = "button", ...props }, ref) => {
   return (
     <button
       ref={ref}
+      type={type}
       className={cn(
         "group relative w-auto cursor-pointer overflow-hidden rounded-full border bg-background p-2 px-6 text-center text-sm font-semibold",
         "disabled:pointer-events-none disabled:opacity-50",
@@ -26,7 +27,10 @@ export const InteractiveHoverButton = React.forwardRef<
           {children}
         </span>
       </div>
-      <div className="absolute top-0 z-10 flex h-full w-full translate-x-12 items-center justify-center gap-2 text-primary-foreground opacity-0 transition-all duration-300 group-hover:-translate-x-5 group-hover:opacity-100">
+      <div
+        aria-hidden="true"
+        className="absolute top-0 z-10 flex h-full w-full translate-x-12 items-center justify-center gap-2 text-primary-foreground opacity-0 transition-all duration-300 group-hover:-translate-x-5 group-hover:opacity-100"
+      >
         <span>{children}</span>
         <ArrowRight className="size-4" />
       </div>

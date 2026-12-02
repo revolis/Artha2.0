@@ -8,6 +8,7 @@ import {
   Copy,
   MoreVertical,
   Pencil,
+  Plus,
   Trash2,
   Wallet,
 } from "@/components/icons"
@@ -176,14 +177,15 @@ export function P2PPage() {
   const bought = trades.filter((t) => t.p2p!.direction === "cash-to-usd")
   const soldUsd = sold.reduce((s, t) => s + t.amount, 0)
   const boughtUsd = bought.reduce((s, t) => s + t.amount, 0)
-  const soldCash = sold.reduce((s, t) => s + t.p2p!.cashAmount, 0)
-  const avgSellRate = soldUsd > 0 ? soldCash / soldUsd : 0
   const netUsd = boughtUsd - soldUsd
 
-  // The cash currency used most in this period, for the card sub-lines.
+  // The cash currency used most among sold trades (falling back to all trades),
+  // so average sell rate is always computed within a single cash currency.
   const currency = React.useMemo(() => {
+    const soldTrades = trades.filter((t) => t.p2p!.direction === "usd-to-cash")
+    const sample = soldTrades.length > 0 ? soldTrades : trades
     const counts = new Map<string, number>()
-    for (const t of trades) {
+    for (const t of sample) {
       counts.set(
         t.p2p!.cashCurrency,
         (counts.get(t.p2p!.cashCurrency) ?? 0) + 1
@@ -199,6 +201,16 @@ export function P2PPage() {
     }
     return best
   }, [trades])
+
+  const soldInCurrency = sold.filter((t) => t.p2p!.cashCurrency === currency)
+  const soldUsdInCurrency = soldInCurrency.reduce((s, t) => s + t.amount, 0)
+  const soldCash = soldInCurrency.reduce((s, t) => s + t.p2p!.cashAmount, 0)
+  const avgSellRate = soldUsdInCurrency > 0 ? soldCash / soldUsdInCurrency : 0
+
+  function openCreate() {
+    setEditing(null)
+    setDialogOpen(true)
+  }
 
   function openEdit(entry: Entry) {
     setEditing(entry)
@@ -232,6 +244,9 @@ export function P2PPage() {
         )
 
     const isSold = (entry: Entry) => entry.p2p?.direction === "usd-to-cash"
+    const isSoldInCurrency = (entry: Entry) =>
+      entry.p2p?.direction === "usd-to-cash" &&
+      entry.p2p.cashCurrency === currency
     const isBought = (entry: Entry) => entry.p2p?.direction === "cash-to-usd"
 
     const soldSeries = toStatPoints(
@@ -250,9 +265,10 @@ export function P2PPage() {
       )
     )
     const countSeries = toStatPoints(buckets, (rows) => rows.length)
-    // Weighted average sell rate for the bucket, not a mean of rates.
+    // Weighted average sell rate for the bucket in the active cash currency,
+    // never mixing NPR/INR/EUR cash amounts into one average.
     const rateSeries = toStatPoints(buckets, (rows) => {
-      const soldRows = rows.filter(isSold)
+      const soldRows = rows.filter(isSoldInCurrency)
       const usd = soldRows.reduce((total, entry) => total + entry.amount, 0)
       const cash = soldRows.reduce(
         (total, entry) => total + (entry.p2p?.cashAmount ?? 0),
@@ -269,7 +285,7 @@ export function P2PPage() {
       count: { data: countSeries, trend: trendOf(countSeries) },
       rate: { data: rateSeries, trend: trendOf(rateSeries) },
     }
-  }, [trades])
+  }, [trades, currency])
 
   return (
     <AppShell>
@@ -320,6 +336,10 @@ export function P2PPage() {
               />
             </div>
           ) : null}
+          <Button onClick={openCreate}>
+            <Plus data-icon="inline-start" />
+            Add Trade
+          </Button>
         </div>
       </div>
 

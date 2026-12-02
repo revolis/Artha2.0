@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import { MotionConfig, motion } from "motion/react"
 
+import { cn } from "@/lib/utils"
+
 // OTP segmented input - N boxes, secretly ONE real input.
 //
 // The version everyone demos is six <input>s wired together with JS focus
@@ -85,6 +87,11 @@ export default function OtpInput({
 
   const inputRef = useRef<HTMLInputElement>(null)
   const errorTimerRef = useRef<number>(0)
+  const verifyRef = useRef(verify)
+
+  useEffect(() => {
+    verifyRef.current = verify
+  }, [verify])
 
   const chars = value.split("")
   const collapsed = sel.start === sel.end
@@ -135,7 +142,8 @@ export default function OtpInput({
     const timer = window.setTimeout(async () => {
       let ok: boolean
       try {
-        ok = await Promise.resolve(verify ? verify(value) : value === code)
+        const check = verifyRef.current
+        ok = await Promise.resolve(check ? check(value) : value === code)
       } catch {
         ok = false
       }
@@ -167,7 +175,7 @@ export default function OtpInput({
       cancelled = true
       clearTimeout(timer)
     }
-  }, [value, state, code, verify, length])
+  }, [value, state, code, length])
 
   // Simulated autofill (e.g. demo presets) - through the same normalize +
   // verify path a real autofill would take.
@@ -247,22 +255,21 @@ export default function OtpInput({
           {cells.map((cell) => (
             <div
               key={cell.index}
-              className={[
-                "flex h-[var(--otp-cell-h)] w-[var(--otp-cell-w)] items-center justify-center rounded-[0.625rem] text-xl font-medium tabular-nums",
-                "transition-[box-shadow,background-color,color] duration-150",
-                group && cell.index === groupAt ? "ml-3" : "",
+              className={cn(
+                "flex h-[var(--otp-cell-h)] w-[var(--otp-cell-w)] items-center justify-center rounded-[0.625rem] border border-transparent text-xl font-medium tabular-nums",
+                "transition-[box-shadow,background-color,border-color,color] duration-150",
+                group && cell.index === groupAt && "ml-3",
                 // the success cascade retimes the tint with a per-cell delay
                 state === "success"
-                  ? "bg-[#f0fdf4] text-[#15803d] shadow-[var(--shadow-border),0_0_0_1.5px_#16a34a]"
+                  ? "border-success/40 bg-success/10 text-success shadow-border"
                   : cell.active
                     ? "bg-card text-foreground shadow-[var(--shadow-border),0_0_0_2px_var(--color-ring)]"
                     : state === "error"
                       ? "bg-card text-destructive shadow-border"
                       : "bg-card text-foreground shadow-border",
-                inspect
-                  ? "outline outline-[1.5px] -outline-offset-2 outline-[#3b82f6] outline-dashed"
-                  : "",
-              ].join(" ")}
+                inspect &&
+                  "outline outline-[1.5px] -outline-offset-2 outline-[#3b82f6] outline-dashed"
+              )}
               style={
                 state === "success"
                   ? { transitionDelay: `${cell.index * FILL_S * 1000}ms` }
@@ -374,13 +381,14 @@ export default function OtpInput({
         {/* Fixed-height under-row so Verified / Wrong code never shift the layout. */}
         <div className="flex min-h-7 items-center gap-2.5">
           <span
-            className={`text-[0.8125rem] transition-colors duration-150 ${
+            className={cn(
+              "text-[0.8125rem] transition-colors duration-150",
               state === "success"
-                ? "font-medium text-[#16a34a]"
+                ? "font-medium text-success"
                 : state === "error"
                   ? "font-medium text-destructive"
                   : "text-muted-foreground/70"
-            }`}
+            )}
           >
             {state === "success"
               ? "Verified"
@@ -390,7 +398,7 @@ export default function OtpInput({
                   ? "Digits are masked"
                   : " "}
           </span>
-          {state === "success" && (
+          {state === "success" && !verify && (
             <motion.button
               type="button"
               className="h-7 cursor-pointer rounded-lg bg-muted px-2.5 text-xs font-medium text-foreground transition-[background-color,scale] duration-150 hover:bg-foreground/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring active:scale-[0.96]"

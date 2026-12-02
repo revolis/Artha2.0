@@ -11,7 +11,11 @@ import * as React from "react"
 
 import { removeAvatar } from "@/lib/avatars"
 import { profileFromRow, profileToRow } from "@/lib/data/mappers"
-import { createClient } from "@/lib/supabase/client"
+import {
+  createClient,
+  hasSignedInUser,
+  sessionReady,
+} from "@/lib/supabase/client"
 import type { UserProfile } from "@/lib/types"
 
 /**
@@ -50,6 +54,7 @@ interface ProfileState {
 const EMPTY: ProfileState = { profile: BLANK, loaded: false }
 
 let cache: ProfileState = EMPTY
+let generation = 0
 let inFlight: Promise<void> | null = null
 const listeners = new Set<() => void>()
 
@@ -67,8 +72,11 @@ function getServerSnapshot(): ProfileState {
 
 async function load() {
   if (inFlight) return inFlight
+  const gen = generation
   inFlight = (async () => {
     try {
+      await sessionReady()
+      if (gen !== generation) return
       const supabase = createClient()
       const [{ data: profile }, { data: socials }, { data: auth }] =
         await Promise.all([
@@ -76,6 +84,7 @@ async function load() {
           supabase.from("social_links").select("*"),
           supabase.auth.getUser(),
         ])
+      if (gen !== generation) return
 
       const loadedProfile = profile
         ? profileFromRow(profile, socials ?? [])
@@ -97,7 +106,9 @@ async function load() {
       }
       publish()
     } finally {
-      inFlight = null
+      if (gen === generation) {
+        inFlight = null
+      }
     }
   })()
   return inFlight
@@ -110,6 +121,7 @@ function subscribe(onChange: () => void) {
 }
 
 export function saveProfile(profile: UserProfile) {
+  const gen = generation
   const previous = cache
   cache = { profile, loaded: true }
   publish()
@@ -118,7 +130,7 @@ export function saveProfile(profile: UserProfile) {
     const supabase = createClient()
     const { data: user } = await supabase.auth.getUser()
     const id = user.user?.id
-    if (!id) return
+    if (!id || gen !== generation) return
 
     const { error } = await supabase
       .from("profiles")
@@ -126,8 +138,10 @@ export function saveProfile(profile: UserProfile) {
       .eq("id", id)
 
     if (error) {
-      cache = previous
-      publish()
+      if (gen === generation) {
+        cache = previous
+        publish()
+      }
       return
     }
 
@@ -161,8 +175,13 @@ export function saveProfile(profile: UserProfile) {
 
 /** Forgets the loaded profile so the next account does not inherit it. */
 export function resetProfile() {
+  generation += 1
+  inFlight = null
   cache = EMPTY
   publish()
+  if (listeners.size > 0 && hasSignedInUser()) {
+    void load()
+  }
 }
 
 export function useProfile() {

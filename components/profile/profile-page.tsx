@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import Link from "next/link"
 import {
   Check,
   Copy,
@@ -27,7 +28,12 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
+import {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import {
   InputGroup,
@@ -110,8 +116,29 @@ function ProfileForm({ profile }: { profile: UserProfile }) {
 
   // A photo goes to Storage as soon as it is picked, so that the preview shows
   // the stored image rather than a copy of it. Anything uploaded here that is
-  // not saved has to be deleted, or discarding leaves the file behind.
+  // not saved has to be deleted — on discard, on replace, or on unmount — so
+  // abandoned uploads never leak in Storage.
   const uploadedHere = React.useRef<string[]>([])
+  const savedAvatarPathRef = React.useRef<string | undefined>(
+    profile.avatarPath
+  )
+  const mountedRef = React.useRef(true)
+
+  React.useEffect(() => {
+    savedAvatarPathRef.current = profile.avatarPath
+  }, [profile.avatarPath])
+
+  React.useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      const abandoned = uploadedHere.current.filter(
+        (path) => path !== savedAvatarPathRef.current
+      )
+      uploadedHere.current = []
+      for (const path of abandoned) void removeAvatar(path)
+    }
+  }, [])
 
   const usernameError = validateUsername(draft.username)
   const completion = getProfileCompletion(draft)
@@ -140,28 +167,35 @@ function ProfileForm({ profile }: { profile: UserProfile }) {
     setUploading(true)
     try {
       const path = await uploadAvatar(file)
+      if (!mountedRef.current) {
+        void removeAvatar(path)
+        return
+      }
       uploadedHere.current.push(path)
       setDraft((prev) => ({ ...prev, avatarPath: path }))
       setSaved(false)
     } catch (error) {
-      setUploadError(
-        error instanceof Error ? error.message : "Could not use that image."
-      )
+      if (mountedRef.current) {
+        setUploadError(
+          error instanceof Error ? error.message : "Could not use that image."
+        )
+      }
     } finally {
-      setUploading(false)
+      if (mountedRef.current) setUploading(false)
     }
   }
 
   function handleSave() {
     if (usernameError) return
-    saveProfile(draft)
+    saveProfile({ ...draft, email: profile.email })
     // Whatever was uploaded and then replaced before saving is now unreachable.
     // The photo being saved is spared; the previous one is dealt with by
     // saveProfile, which is the only place that knows what it replaced.
     const abandoned = uploadedHere.current.filter(
       (path) => path !== draft.avatarPath
     )
-    uploadedHere.current = draft.avatarPath ? [draft.avatarPath] : []
+    savedAvatarPathRef.current = draft.avatarPath
+    uploadedHere.current = []
     for (const path of abandoned) void removeAvatar(path)
     setSaved(true)
   }
@@ -169,7 +203,7 @@ function ProfileForm({ profile }: { profile: UserProfile }) {
   /** Puts the form back to the saved profile, throwing away unsaved uploads. */
   function handleDiscard() {
     const abandoned = uploadedHere.current.filter(
-      (path) => path !== profile.avatarPath
+      (path) => path !== savedAvatarPathRef.current
     )
     uploadedHere.current = []
     for (const path of abandoned) void removeAvatar(path)
@@ -365,14 +399,19 @@ function ProfileForm({ profile }: { profile: UserProfile }) {
                       onChange={(event) => update("name", event.target.value)}
                     />
                   </Field>
-                  <Field>
+                  <Field data-disabled>
                     <FieldLabel htmlFor="email">Email</FieldLabel>
                     <Input
                       id="email"
                       type="email"
-                      value={draft.email}
-                      onChange={(event) => update("email", event.target.value)}
+                      value={profile.email}
+                      readOnly
+                      disabled
                     />
+                    <FieldDescription>
+                      Verified account email. Change it in{" "}
+                      <Link href="/settings">Settings → Security</Link>.
+                    </FieldDescription>
                   </Field>
                 </div>
 

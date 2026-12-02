@@ -30,6 +30,17 @@ function isPublic(pathname: string): boolean {
   )
 }
 
+function redirectWithCookies(
+  url: URL | NextRequest["nextUrl"],
+  source: NextResponse
+): NextResponse {
+  const redirect = NextResponse.redirect(url)
+  for (const cookie of source.cookies.getAll()) {
+    redirect.cookies.set(cookie)
+  }
+  return redirect
+}
+
 /**
  * Refreshes the session on every request and turns unauthenticated visitors
  * away from the application.
@@ -73,10 +84,12 @@ export async function updateSession(request: NextRequest) {
 
   if (!user && !isPublic(pathname)) {
     const url = request.nextUrl.clone()
+    const next = `${pathname}${request.nextUrl.search}`
     url.pathname = "/login"
+    url.search = ""
     // So the user lands back where they were headed once they are in.
-    url.searchParams.set("next", pathname)
-    return NextResponse.redirect(url)
+    url.searchParams.set("next", next)
+    return redirectWithCookies(url, response)
   }
 
   // Someone already signed in has no use for the sign-in screens.
@@ -84,7 +97,7 @@ export async function updateSession(request: NextRequest) {
     const url = request.nextUrl.clone()
     url.pathname = "/dashboard"
     url.search = ""
-    return NextResponse.redirect(url)
+    return redirectWithCookies(url, response)
   }
 
   return response

@@ -77,12 +77,45 @@ Deno.serve(async (req) => {
 
   const admin = createClient(url, serviceKey)
 
+  const PAGE_SIZE = 100
+
   // Files first. Once the user is gone the folder name is all that is left to
   // find them by, and nothing would be looking.
   for (const bucket of BUCKETS) {
-    const { data: files } = await admin.storage.from(bucket).list(userId)
-    const paths = (files ?? []).map((file) => `${userId}/${file.name}`)
-    if (paths.length > 0) await admin.storage.from(bucket).remove(paths)
+    const paths: string[] = []
+    let offset = 0
+
+    while (true) {
+      const { data: files, error: listError } = await admin.storage
+        .from(bucket)
+        .list(userId, { limit: PAGE_SIZE, offset })
+      if (listError) {
+        console.error(
+          `delete-account: failed to list ${bucket} at offset ${offset}`,
+          listError
+        )
+        break
+      }
+      if (!files || files.length === 0) break
+
+      for (const file of files) {
+        if (file.name) paths.push(`${userId}/${file.name}`)
+      }
+      if (files.length < PAGE_SIZE) break
+      offset += PAGE_SIZE
+    }
+
+    for (let i = 0; i < paths.length; i += PAGE_SIZE) {
+      const { error: removeError } = await admin.storage
+        .from(bucket)
+        .remove(paths.slice(i, i + PAGE_SIZE))
+      if (removeError) {
+        console.error(
+          `delete-account: failed to remove batch from ${bucket}`,
+          removeError
+        )
+      }
+    }
   }
 
   const { error } = await admin.auth.admin.deleteUser(userId)

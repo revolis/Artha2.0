@@ -44,7 +44,7 @@ function computePeriodTrend(
     return null
   }
 
-  return ((current - previous) / previous) * 100
+  return ((current - previous) / Math.abs(previous)) * 100
 }
 
 /** Syncs hovered chart values, labels, and trend into stat card UI. */

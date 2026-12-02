@@ -1,38 +1,50 @@
 "use client"
 
-import React, { useEffect, useRef } from "react"
+import React, { useCallback, useEffect, useRef } from "react"
 
 import { cn } from "@/lib/utils"
 
 type WWavePathProps = React.ComponentProps<"div">
 
+const lerp = (a: number, b: number, t: number) => a * (1 - t) + b * t
+
 export default function WavePath({ className, ...props }: WWavePathProps) {
   const path = useRef<SVGPathElement>(null)
-  let progress = 0
-  let x = 0.2
-  let time = Math.PI / 2
-  let reqId: number | null = null
+  const progressRef = useRef(0)
+  const xRef = useRef(0.2)
+  const timeRef = useRef(Math.PI / 2)
+  const reqIdRef = useRef<number | null>(null)
 
-  useEffect(() => {
-    setPath(progress)
-  }, [])
-
-  const setPath = (progress: number) => {
+  const setPath = useCallback((progress: number) => {
     const width = window.innerWidth * 0.7
     if (path.current) {
       path.current.setAttributeNS(
         null,
         "d",
-        `M0 100 Q${width * x} ${100 + progress * 0.6}, ${width} 100`
+        `M0 100 Q${width * xRef.current} ${100 + progress * 0.6}, ${width} 100`
       )
     }
+  }, [])
+
+  useEffect(() => {
+    setPath(progressRef.current)
+    return () => {
+      if (reqIdRef.current !== null) {
+        cancelAnimationFrame(reqIdRef.current)
+        reqIdRef.current = null
+      }
+    }
+  }, [setPath])
+
+  const resetAnimation = () => {
+    timeRef.current = Math.PI / 2
+    progressRef.current = 0
   }
 
-  const lerp = (x: number, y: number, a: number) => x * (1 - a) + y * a
-
   const manageMouseEnter = () => {
-    if (reqId) {
-      cancelAnimationFrame(reqId)
+    if (reqIdRef.current !== null) {
+      cancelAnimationFrame(reqIdRef.current)
+      reqIdRef.current = null
       resetAnimation()
     }
   }
@@ -41,31 +53,33 @@ export default function WavePath({ className, ...props }: WWavePathProps) {
     const { movementY, clientX } = e
     if (path.current) {
       const pathBound = path.current.getBoundingClientRect()
-      x = (clientX - pathBound.left) / pathBound.width
-      progress += movementY
-      setPath(progress)
+      if (pathBound.width > 0) {
+        xRef.current = (clientX - pathBound.left) / pathBound.width
+      }
+      progressRef.current += movementY
+      setPath(progressRef.current)
     }
   }
 
-  const manageMouseLeave = () => {
-    animateOut()
-  }
-
   const animateOut = () => {
-    const newProgress = progress * Math.sin(time)
-    progress = lerp(progress, 0, 0.025)
-    time += 0.2
+    const newProgress = progressRef.current * Math.sin(timeRef.current)
+    progressRef.current = lerp(progressRef.current, 0, 0.025)
+    timeRef.current += 0.2
     setPath(newProgress)
-    if (Math.abs(progress) > 0.75) {
-      reqId = requestAnimationFrame(animateOut)
+    if (Math.abs(progressRef.current) > 0.75) {
+      reqIdRef.current = requestAnimationFrame(animateOut)
     } else {
+      reqIdRef.current = null
       resetAnimation()
     }
   }
 
-  const resetAnimation = () => {
-    time = Math.PI / 2
-    progress = 0
+  const manageMouseLeave = () => {
+    if (reqIdRef.current !== null) {
+      cancelAnimationFrame(reqIdRef.current)
+      reqIdRef.current = null
+    }
+    animateOut()
   }
 
   return (

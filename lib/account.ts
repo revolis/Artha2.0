@@ -12,6 +12,7 @@
 // check like this means anything.
 
 import { createClient } from "@/lib/supabase/client"
+import { patchSettingsCache } from "@/lib/use-settings"
 
 function friendly(message: string): string {
   if (/rate limit|too many|after \d+ seconds/i.test(message)) {
@@ -93,13 +94,17 @@ export async function changePassword(
 
   // Only now is it true. The old code set these the moment the fake dialog
   // closed, so Settings would claim the account had a password whether or not
-  // anything had been saved.
+  // anything had been saved. Preserve login_method so a Google account keeps
+  // its original sign-in method after adding a backup password.
   const { data } = await supabase.auth.getUser()
   if (data.user) {
-    await supabase
+    const { error: settingsError } = await supabase
       .from("settings")
-      .update({ has_password: true, login_method: "password" })
+      .update({ has_password: true })
       .eq("user_id", data.user.id)
+    if (!settingsError) {
+      patchSettingsCache({ hasPassword: true })
+    }
   }
 }
 

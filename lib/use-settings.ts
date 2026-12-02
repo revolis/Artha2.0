@@ -13,11 +13,16 @@ import * as React from "react"
 
 import { settingsFromRow, settingsToRow } from "@/lib/data/mappers"
 import { mockSettings } from "@/lib/mock-data"
-import { createClient } from "@/lib/supabase/client"
+import {
+  createClient,
+  hasSignedInUser,
+  sessionReady,
+} from "@/lib/supabase/client"
 import type { AppSettings, Currency, NotificationKey } from "@/lib/types"
 
 let cache: AppSettings = mockSettings
 let loaded = false
+let generation = 0
 let inFlight: Promise<void> | null = null
 const listeners = new Set<() => void>()
 
@@ -35,17 +40,28 @@ function getServerSnapshot(): AppSettings {
 
 async function load() {
   if (inFlight) return inFlight
+  const gen = generation
   inFlight = (async () => {
     try {
+      await sessionReady()
+      if (gen !== generation) return
       const supabase = createClient()
-      const { data } = await supabase.from("settings").select("*").maybeSingle()
+      const { data, error } = await supabase
+        .from("settings")
+        .select("*")
+        .maybeSingle()
+      if (gen !== generation) return
       if (data) {
         cache = settingsFromRow(data, mockSettings)
         publish()
       }
+      if (!error) {
+        loaded = true
+      }
     } finally {
-      loaded = true
-      inFlight = null
+      if (gen === generation) {
+        inFlight = null
+      }
     }
   })()
   return inFlight
@@ -58,6 +74,7 @@ function subscribe(onChange: () => void) {
 }
 
 async function write(next: AppSettings) {
+  const gen = generation
   const previous = cache
   cache = next
   publish()
@@ -70,10 +87,19 @@ async function write(next: AppSettings) {
     // reachable, and the filter keeps PostgREST from refusing a blanket update.
     .not("user_id", "is", null)
 
-  if (error) {
+  if (error && gen === generation) {
     cache = previous
     publish()
   }
+}
+
+/**
+ * Updates the in-memory settings cache when a direct database update happened
+ * outside this module (for example setting or changing a password).
+ */
+export function patchSettingsCache(patch: Partial<AppSettings>) {
+  cache = { ...cache, ...patch }
+  publish()
 }
 
 export function updateSettings(patch: Partial<AppSettings>) {
@@ -96,9 +122,14 @@ export function setNotification(
 
 /** Forgets the loaded row so the next account does not inherit it. */
 export function resetSettings() {
+  generation += 1
+  inFlight = null
   cache = mockSettings
   loaded = false
   publish()
+  if (listeners.size > 0 && hasSignedInUser()) {
+    void load()
+  }
 }
 
 export function useSettings() {

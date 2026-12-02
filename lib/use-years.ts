@@ -9,7 +9,11 @@
 import * as React from "react"
 
 import { getEntryYear } from "@/lib/mock-data"
-import { createClient } from "@/lib/supabase/client"
+import {
+  createClient,
+  hasSignedInUser,
+  sessionReady,
+} from "@/lib/supabase/client"
 import type { Entry } from "@/lib/types"
 
 // A stable empty array. Returning a fresh `[]` from the snapshot would look
@@ -18,6 +22,7 @@ const NO_YEARS: number[] = []
 
 let cache: number[] = NO_YEARS
 let loaded = false
+let generation = 0
 let inFlight: Promise<void> | null = null
 const listeners = new Set<() => void>()
 
@@ -35,17 +40,27 @@ function getServerSnapshot(): number[] {
 
 async function load() {
   if (inFlight) return inFlight
+  const gen = generation
   inFlight = (async () => {
     try {
+      await sessionReady()
+      if (gen !== generation) return
       const supabase = createClient()
-      const { data } = await supabase.from("dashboard_years").select("year")
+      const { data, error } = await supabase
+        .from("dashboard_years")
+        .select("year")
+      if (gen !== generation) return
       if (data) {
         cache = data.map((row) => row.year).sort((a, b) => a - b)
         publish()
       }
+      if (!error) {
+        loaded = true
+      }
     } finally {
-      loaded = true
-      inFlight = null
+      if (gen === generation) {
+        inFlight = null
+      }
     }
   })()
   return inFlight
@@ -59,9 +74,14 @@ function subscribe(onChange: () => void) {
 
 /** Forgets the loaded years so the next account does not inherit them. */
 export function resetYears() {
+  generation += 1
+  inFlight = null
   cache = NO_YEARS
   loaded = false
   publish()
+  if (listeners.size > 0 && hasSignedInUser()) {
+    void load()
+  }
 }
 
 /**

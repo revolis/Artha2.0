@@ -15,7 +15,7 @@
 
 import * as React from "react"
 
-import { sessionReady } from "@/lib/supabase/client"
+import { hasSignedInUser, sessionReady } from "@/lib/supabase/client"
 
 export type Status = "idle" | "loading" | "ready" | "error"
 
@@ -29,6 +29,10 @@ export interface RemoteStore<T> {
   useItems: () => StoreState<T>
   /** Replace the whole collection, persisting the difference. */
   mutate: (updater: (prev: T[]) => T[]) => Promise<void>
+  /** Update the in-memory snapshot without writing back to the database. */
+  patchLocal: (updater: (prev: T[]) => T[]) => void
+  /** Ensures the collection is loaded once without reloading ready data. */
+  ensureLoaded: () => Promise<void>
   /** Drop everything and reload — used on sign-in and sign-out. */
   reset: () => void
   load: () => Promise<void>
@@ -49,6 +53,8 @@ export function createRemoteStore<T extends { id: string }>(options: {
   let status: Status = "idle"
   let error: string | null = null
   let inFlight: Promise<void> | null = null
+  let generation = 0
+  let mutationSeq = 0
 
   const listeners = new Set<() => void>()
   // A new object per change, so useSyncExternalStore sees a new snapshot.
@@ -76,6 +82,7 @@ export function createRemoteStore<T extends { id: string }>(options: {
 
   async function load() {
     if (inFlight) return inFlight
+    const gen = generation
     status = "loading"
     error = null
     publish()
@@ -85,18 +92,29 @@ export function createRemoteStore<T extends { id: string }>(options: {
         // Never race the session. An unauthenticated read returns no rows
         // rather than failing, and this store would file that as a good load.
         await sessionReady()
-        items = await options.fetchAll()
+        if (gen !== generation) return
+        const fetched = await options.fetchAll()
+        if (gen !== generation) return
+        items = fetched
         status = "ready"
       } catch (cause) {
+        if (gen !== generation) return
         error = cause instanceof Error ? cause.message : "Could not load."
         status = "error"
       } finally {
-        inFlight = null
-        publish()
+        if (gen === generation) {
+          inFlight = null
+          publish()
+        }
       }
     })()
 
     return inFlight
+  }
+
+  async function ensureLoaded() {
+    if (status === "ready") return
+    await load()
   }
 
   function subscribe(onChange: () => void) {
@@ -107,8 +125,11 @@ export function createRemoteStore<T extends { id: string }>(options: {
   }
 
   async function mutate(updater: (prev: T[]) => T[]) {
+    const gen = generation
     const previous = items
     const next = updater(previous)
+    if (next === previous) return
+    const seq = ++mutationSeq
     items = next
     error = null
     publish()
@@ -116,25 +137,46 @@ export function createRemoteStore<T extends { id: string }>(options: {
     try {
       await options.persist(next, previous)
     } catch (cause) {
-      items = previous
+      if (gen !== generation) throw cause
       error = cause instanceof Error ? cause.message : "Could not save."
-      publish()
+      if (seq === mutationSeq) {
+        items = previous
+        publish()
+      } else {
+        // A newer mutation ran on top of this optimistic snapshot; rolling back
+        // to `previous` would clobber it. Resync authoritative state instead.
+        publish()
+        void load()
+      }
       throw cause
     }
   }
 
+  function patchLocal(updater: (prev: T[]) => T[]) {
+    const next = updater(items)
+    if (next === items) return
+    items = next
+    publish()
+  }
+
   function reset() {
+    generation += 1
+    mutationSeq += 1
+    inFlight = null
     items = EMPTY
     status = "idle"
     error = null
     publish()
+    if (listeners.size > 0 && hasSignedInUser()) {
+      void load()
+    }
   }
 
   function useItems() {
     return React.useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot)
   }
 
-  return { useItems, mutate, reset, load }
+  return { useItems, mutate, patchLocal, ensureLoaded, reset, load }
 }
 
 /** Splits two versions of a collection into what has to be written. */

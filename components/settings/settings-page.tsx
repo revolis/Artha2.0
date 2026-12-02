@@ -22,6 +22,7 @@ import {
   ShieldCheck,
   Sun,
   TriangleAlert,
+  X,
 } from "@/components/icons"
 
 import { CurrencyConverter } from "@/components/currency/currency-converter"
@@ -183,6 +184,7 @@ export function SettingsPage() {
 
   const [deleting, setDeleting] = React.useState(false)
   const [deleteError, setDeleteError] = React.useState<string | null>(null)
+  const [deleteConfirm, setDeleteConfirm] = React.useState("")
 
   async function handleSendFeedback() {
     setFeedbackSending(true)
@@ -213,6 +215,7 @@ export function SettingsPage() {
    * than asking the auth server about someone it has just forgotten.
    */
   async function handleDeleteAccount() {
+    if (deleteConfirm.trim().toUpperCase() !== "DELETE") return
     setDeleting(true)
     setDeleteError(null)
     try {
@@ -302,7 +305,15 @@ export function SettingsPage() {
           {notice ? (
             <div className="flex animate-in items-center gap-2 rounded-2xl border border-success/30 bg-success/10 p-4 text-sm duration-300 fade-in-0">
               <BadgeCheck className="size-4 shrink-0 text-success" />
-              {notice}
+              <span className="flex-1">{notice}</span>
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Dismiss notice"
+                onClick={() => setNotice(null)}
+              >
+                <X />
+              </Button>
             </div>
           ) : null}
 
@@ -334,7 +345,10 @@ export function SettingsPage() {
                   {/* Signing out lives with the sign-in details rather than
                       in a card of its own. */}
                   <InteractiveHoverButton
-                    onClick={() => setSignOutOpen(true)}
+                    onClick={() => {
+                      setOtpError(null)
+                      setSignOutOpen(true)
+                    }}
                     className={cn(
                       "border-destructive/40 text-destructive",
                       "[&>div:first-child>div]:bg-destructive",
@@ -366,6 +380,7 @@ export function SettingsPage() {
                       onClick={() => {
                         setNewPassword("")
                         setConfirmPassword("")
+                        setOtpError(null)
                         setPasswordOpen(true)
                       }}
                     >
@@ -383,6 +398,7 @@ export function SettingsPage() {
                       variant="outline"
                       onClick={() => {
                         setPendingEmail("")
+                        setOtpError(null)
                         setEmailOpen(true)
                       }}
                     >
@@ -669,7 +685,12 @@ export function SettingsPage() {
                 >
                   <Button
                     variant="destructive"
-                    onClick={() => setDeleteOpen(true)}
+                    onClick={() => {
+                      setOtpError(null)
+                      setDeleteError(null)
+                      setDeleteConfirm("")
+                      setDeleteOpen(true)
+                    }}
                   >
                     Delete account
                   </Button>
@@ -874,7 +895,13 @@ export function SettingsPage() {
       </div>
 
       {/* --------------------------------------------------- Password flow */}
-      <Dialog open={passwordOpen} onOpenChange={setPasswordOpen}>
+      <Dialog
+        open={passwordOpen}
+        onOpenChange={(open) => {
+          setPasswordOpen(open)
+          if (!open) setOtpError(null)
+        }}
+      >
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>
@@ -893,7 +920,10 @@ export function SettingsPage() {
                 type="password"
                 value={newPassword}
                 aria-invalid={passwordTooShort ? true : undefined}
-                onChange={(event) => setNewPassword(event.target.value)}
+                onChange={(event) => {
+                  setNewPassword(event.target.value)
+                  setOtpError(null)
+                }}
               />
               {passwordTooShort ? (
                 <p className="text-sm text-destructive">
@@ -910,7 +940,10 @@ export function SettingsPage() {
                 type="password"
                 value={confirmPassword}
                 aria-invalid={passwordMismatch ? true : undefined}
-                onChange={(event) => setConfirmPassword(event.target.value)}
+                onChange={(event) => {
+                  setConfirmPassword(event.target.value)
+                  setOtpError(null)
+                }}
               />
               {passwordMismatch ? (
                 <p className="text-sm text-destructive">
@@ -936,7 +969,13 @@ export function SettingsPage() {
       </Dialog>
 
       {/* ------------------------------------------------------ Email flow */}
-      <Dialog open={emailOpen} onOpenChange={setEmailOpen}>
+      <Dialog
+        open={emailOpen}
+        onOpenChange={(open) => {
+          setEmailOpen(open)
+          if (!open) setOtpError(null)
+        }}
+      >
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Change email address</DialogTitle>
@@ -954,7 +993,10 @@ export function SettingsPage() {
                 type="email"
                 placeholder="you@example.com"
                 value={pendingEmail}
-                onChange={(event) => setPendingEmail(event.target.value)}
+                onChange={(event) => {
+                  setPendingEmail(event.target.value)
+                  setOtpError(null)
+                }}
               />
             </Field>
           </FieldGroup>
@@ -978,7 +1020,16 @@ export function SettingsPage() {
       </Dialog>
 
       {/* ----------------------------------------------------- Delete flow */}
-      <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+      <Dialog
+        open={deleteOpen}
+        onOpenChange={(open) => {
+          setDeleteOpen(open)
+          if (!open) {
+            setDeleteConfirm("")
+            setDeleteError(null)
+          }
+        }}
+      >
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
@@ -1012,17 +1063,46 @@ export function SettingsPage() {
             the files behind them. Nothing is kept and nothing can be restored.
           </p>
 
+          <FieldGroup>
+            <Field data-invalid={deleteError ? true : undefined}>
+              <FieldLabel htmlFor="delete-confirm">
+                Type <span className="font-mono font-semibold">DELETE</span> to
+                confirm
+              </FieldLabel>
+              <Input
+                id="delete-confirm"
+                autoComplete="off"
+                placeholder="DELETE"
+                value={deleteConfirm}
+                aria-invalid={deleteError ? true : undefined}
+                onChange={(event) => {
+                  setDeleteConfirm(event.target.value)
+                  setDeleteError(null)
+                }}
+              />
+            </Field>
+          </FieldGroup>
+
           {deleteError ? (
             <p className="text-sm text-destructive">{deleteError}</p>
           ) : null}
 
           <DialogFooter>
-            <Button variant="outline" onClick={() => setDeleteOpen(false)}>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setDeleteOpen(false)
+                setDeleteConfirm("")
+                setDeleteError(null)
+              }}
+            >
               Keep my account
             </Button>
             <Button
               variant="destructive"
-              disabled={deleting}
+              disabled={
+                deleting || deleteConfirm.trim().toUpperCase() !== "DELETE"
+              }
               onClick={handleDeleteAccount}
             >
               {deleting ? "Deleting…" : "Delete everything"}

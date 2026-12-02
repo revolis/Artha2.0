@@ -33,6 +33,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { getEntryYear } from "@/lib/mock-data"
+import { formatMoney as formatMoneyWithContext } from "@/lib/money"
 import { useMoney } from "@/lib/use-money"
 import {
   buildPrintHTML,
@@ -116,12 +117,12 @@ const presets: { label: string; description: string; scope: ScopeKind }[] = [
 ]
 
 export function ReportsPage() {
-  const { formatMoney } = useMoney()
+  const { formatMoney, displayCurrency, rates } = useMoney()
   const { entries, sources } = useEntryData()
   const currentYear = CURRENT_YEAR
 
-  // Deep link support, e.g. /reports?year=2026&scope=all — used by the
-  // "export before deleting" prompt on the dashboard. The params arrive from
+  // Deep link support, e.g. /reports?year=2026&scope=all&range=all — used by
+  // the "export before deleting" prompt in Settings. The params arrive from
   // the QueryParamSync leaves below rather than being read here, so that
   // reading them cannot hold up the rest of the page.
   //
@@ -129,6 +130,11 @@ export function ReportsPage() {
   // on the year you were just looking at.
   const [year, setYear] = useSelectedYear()
   const [scope, setScope] = React.useState<ScopeKind>("all")
+  const [scopeValue, setScopeValue] = React.useState<string>("")
+  const [range, setRange] = React.useState<RangeKind>("year")
+  const [customFrom, setCustomFrom] = React.useState("")
+  const [customTo, setCustomTo] = React.useState("")
+  const [notice, setNotice] = React.useState<string | null>(null)
 
   const applyLinkedYear = React.useCallback(
     (value: string) => {
@@ -143,11 +149,13 @@ export function ReportsPage() {
       setScope(value as ScopeKind)
     }
   }, [])
-  const [scopeValue, setScopeValue] = React.useState<string>("")
-  const [range, setRange] = React.useState<RangeKind>("year")
-  const [customFrom, setCustomFrom] = React.useState("")
-  const [customTo, setCustomTo] = React.useState("")
-  const [notice, setNotice] = React.useState<string | null>(null)
+
+  const applyLinkedRange = React.useCallback((value: string) => {
+    if (!value) return
+    if (rangeItems.some((item) => item.value === value)) {
+      setRange(value as RangeKind)
+    }
+  }, [])
 
   const yearItems = React.useMemo(() => {
     const years = new Set(entries.map(getEntryYear))
@@ -206,10 +214,30 @@ export function ReportsPage() {
   }, [entries, range, year, customFrom, customTo, scope, scopeValue])
 
   const totals = React.useMemo(() => getReportTotals(filtered), [filtered])
-  const rows = React.useMemo(
-    () => buildReportRows(filtered, sources),
-    [filtered, sources]
-  )
+  const rows = React.useMemo(() => {
+    const built = buildReportRows(filtered, sources)
+    if (scope === "category" && !scopeValue) {
+      return built.slice().sort((a, b) => {
+        const groupA = a.category || "\uffff"
+        const groupB = b.category || "\uffff"
+        const byGroup = groupA.localeCompare(groupB)
+        if (byGroup !== 0) return byGroup
+        const byDate = b.date.localeCompare(a.date)
+        return byDate !== 0 ? byDate : b.time.localeCompare(a.time)
+      })
+    }
+    if (scope === "source" && !scopeValue) {
+      return built.slice().sort((a, b) => {
+        const groupA = a.source || "\uffff"
+        const groupB = b.source || "\uffff"
+        const byGroup = groupA.localeCompare(groupB)
+        if (byGroup !== 0) return byGroup
+        const byDate = b.date.localeCompare(a.date)
+        return byDate !== 0 ? byDate : b.time.localeCompare(a.time)
+      })
+    }
+    return built
+  }, [filtered, sources, scope, scopeValue])
 
   const scopeLabel = React.useMemo(() => {
     const base =
@@ -260,11 +288,16 @@ export function ReportsPage() {
 
   async function exportPDF() {
     const logo = await loadLogoDataUrl()
-    // The print-out is formatted for whoever is looking at the screen, so the
-    // PDF and the page agree. The CSV stays in USD, labelled as such.
+    // Format exports in the reader's display currency with privacy explicitly
+    // off so a printed/saved PDF never exports redacted "••••••" placeholders.
+    const printContext = { display: displayCurrency, rates, privacy: false }
     const opened = openPrintWindow(
-      buildPrintHTML(buildMeta(), rows, logo, (amount) =>
-        formatMoney(amount, "USD")
+      buildPrintHTML(
+        buildMeta(),
+        rows,
+        logo,
+        (amount) => formatMoneyWithContext(amount, "USD", printContext),
+        displayCurrency
       )
     )
     setNotice(
@@ -284,11 +317,12 @@ export function ReportsPage() {
 
   return (
     <AppShell>
-      {/* Both render nothing, and sit in their own boundary so reading the
+      {/* These render nothing, and sit in their own boundary so reading the
           deep-link params cannot stop the page hydrating. */}
       <React.Suspense fallback={null}>
         <QueryParamSync name="year" onChange={applyLinkedYear} />
         <QueryParamSync name="scope" onChange={applyLinkedScope} />
+        <QueryParamSync name="range" onChange={applyLinkedRange} />
       </React.Suspense>
 
       <div className="flex flex-wrap items-start justify-between gap-4">

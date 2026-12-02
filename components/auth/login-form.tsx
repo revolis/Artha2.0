@@ -20,6 +20,14 @@ import {
 import { Input } from "@/components/ui/input"
 import { isEmail, signInWithPassword } from "@/lib/auth-flow"
 
+function sanitizeNext(value: string): string {
+  return value.startsWith("/") &&
+    !value.startsWith("//") &&
+    !value.startsWith("/\\")
+    ? value
+    : "/dashboard"
+}
+
 export function LoginForm() {
   const router = useRouter()
   // Where the middleware wanted them before it sent them here.
@@ -28,6 +36,12 @@ export function LoginForm() {
   const [password, setPassword] = React.useState("")
   const [error, setError] = React.useState<string | null>(null)
   const [signingIn, setSigningIn] = React.useState(false)
+
+  const handleNextChange = React.useCallback((value: string) => {
+    setNext(sanitizeNext(value))
+  }, [])
+
+  const safeNext = sanitizeNext(next)
 
   async function submit(event: React.FormEvent) {
     event.preventDefault()
@@ -45,7 +59,7 @@ export function LoginForm() {
       await signInWithPassword(email, password)
       // refresh() so the middleware and every server component pick up the new
       // session; push() alone would navigate with the old one still cached.
-      router.push(next)
+      router.push(safeNext)
       router.refresh()
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Something went wrong.")
@@ -72,15 +86,10 @@ export function LoginForm() {
       {/* Renders nothing; keeps ?next= out of a Suspense boundary that would
           otherwise wrap the whole screen. */}
       <React.Suspense fallback={null}>
-        <QueryParamSync
-          name="next"
-          onChange={(value) =>
-            setNext(value.startsWith("/") ? value : "/dashboard")
-          }
-        />
+        <QueryParamSync name="next" onChange={handleNextChange} />
       </React.Suspense>
 
-      <GoogleButton label="Continue with Google" next={next} />
+      <GoogleButton label="Continue with Google" next={safeNext} />
       <FieldSeparator>or</FieldSeparator>
 
       <form onSubmit={submit}>

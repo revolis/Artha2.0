@@ -64,6 +64,8 @@ interface StatCardProps {
   formatOptions?: Record<string, unknown>
   /** Label buckets by day rather than month. */
   granularity?: "month" | "day"
+  /** Whether Privacy Mode masks this figure. Defaults to true for money, false for decimal counts/rates. */
+  maskable?: boolean
 }
 
 export function StatCard({
@@ -76,6 +78,7 @@ export function StatCard({
   gradientId,
   formatOptions = usdFormat,
   granularity = "month",
+  maskable,
 }: StatCardProps) {
   const [hover, setHover] = React.useState<StatCardHoverState>({
     value: null,
@@ -93,13 +96,12 @@ export function StatCard({
   const displayLabel = hover.label ?? restLabel
   const displayTrend = hover.trend ?? trend
 
-  // These figures used to be handed straight to Intl, which meant they ignored
-  // both the display currency and privacy mode — a card reading "$14,292"
-  // beside a table reading rupees, and a masked page with its headline numbers
-  // still legible. A "decimal" format means the value is a rate or a count, so
-  // it is shown as-is; anything else is money held in USD and gets converted.
+  // Currency figures inherit the reader's display currency and mask under
+  // privacy mode. A "decimal" format means a non-money count, rate, or ratio,
+  // so it is shown as-is and stays readable unless `maskable` is set.
   const { convert, displayCurrency, privacyMode } = useMoney()
   const isMoney = formatOptions.style !== "decimal"
+  const shouldMask = (maskable ?? isMoney) && privacyMode
   const shownValue = isMoney
     ? convert(displayValue, "USD", displayCurrency)
     : displayValue
@@ -123,7 +125,7 @@ export function StatCard({
           labelClassName={statCardLabelClassName}
           value={shownValue}
           valueClassName={statCardValueClassName}
-          masked={privacyMode}
+          masked={shouldMask}
           maskText={PRIVACY_MASK}
         />
 

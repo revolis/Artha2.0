@@ -53,6 +53,19 @@ export function OtpDialog({
   const [error, setError] = React.useState<string | null>(null)
   const [pending, setPending] = React.useState(false)
   const [secondsLeft, setSecondsLeft] = React.useState(RESEND_SECONDS)
+  const [prevOpen, setPrevOpen] = React.useState(open)
+
+  // Reset form fields and resend countdown each time the dialog opens so a
+  // second attempt never inherits a stale code, error, or 0s timer.
+  if (open !== prevOpen) {
+    setPrevOpen(open)
+    if (open) {
+      setEntered("")
+      setError(null)
+      setPending(false)
+      setSecondsLeft(RESEND_SECONDS)
+    }
+  }
 
   // Countdown for the resend link. Timer-based so it keeps running even when
   // the page is not painting.
@@ -64,12 +77,24 @@ export function OtpDialog({
     return () => window.clearInterval(timer)
   }, [open])
 
+  function handleOpenChange(next: boolean) {
+    if (!next) {
+      setEntered("")
+      setError(null)
+      setPending(false)
+      setSecondsLeft(RESEND_SECONDS)
+    }
+    onOpenChange(next)
+  }
+
   async function verify() {
     setPending(true)
     setError(null)
     try {
       await onVerify(entered)
       setEntered("")
+      setError(null)
+      setSecondsLeft(RESEND_SECONDS)
       onOpenChange(false)
     } catch (cause) {
       setError(
@@ -93,16 +118,7 @@ export function OtpDialog({
   }
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!next) {
-          setEntered("")
-          setError(null)
-        }
-        onOpenChange(next)
-      }}
-    >
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
@@ -154,7 +170,7 @@ export function OtpDialog({
         </div>
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
+          <Button variant="outline" onClick={() => handleOpenChange(false)}>
             Cancel
           </Button>
           <Button

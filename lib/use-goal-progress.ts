@@ -28,18 +28,18 @@ import { useMoney } from "@/lib/use-money"
  * depends on what that category is for. There are two kinds, and the category
  * itself says which:
  *
- * A category that earns — Freelance, Launchpad — makes the goal a target for
- * income, so it counts net: profits less any loss, fee or tax booked against
- * the same category. Summing raw amounts here would have counted a bad month
- * as progress, so a $2,000 loss on freelance work would have moved the goal
- * $2,000 closer to done.
+ * A P&L category (any category with profit or loss entries — Freelance,
+ * Launchpad, Prediction Market) makes the goal a target for net income, so it
+ * counts net: profits less any loss, fee or tax booked against the same
+ * category, floored at zero. Counting raw amounts on a loss-only period would
+ * have turned a $2,000 loss into $2,000 of positive progress.
  *
- * A category that never earns — Income Tax, Cash Out — makes the goal a target
- * for how much of that thing happened, so it counts the amounts themselves.
- * Net is useless on these: tax and fees only subtract, so "set aside the
- * annual tax" ran backwards the more tax you actually paid, and P2P nets to
- * nothing by design, so "cash out $10,000" could never move off zero however
- * much you cashed out.
+ * A pure non-P&L cost or activity category (only fee, tax or P2P entries —
+ * Income Tax, Cash Out) makes the goal a target for how much of that thing
+ * happened, so it counts the gross amounts themselves. Net is useless on
+ * these: tax and fees only subtract, so "set aside the annual tax" ran
+ * backwards the more tax you actually paid, and P2P nets to nothing by design,
+ * so "cash out $10,000" could never move off zero however much you cashed out.
  *
  * Transfers count for nothing either way. Moving money between your own
  * places is not progress toward having more of it.
@@ -68,10 +68,12 @@ export function goalAchievedUsd(goal: Goal, entries: Entry[]): number {
   const tracked = entries.filter(
     (entry) => inPeriod(entry) && entry.category === goal.trackCategory
   )
-  const earns = tracked.some((entry) => entry.type === "profit")
+  const isPLCategory = tracked.some(
+    (entry) => entry.type === "profit" || entry.type === "loss"
+  )
 
   const total = tracked.reduce((sum, entry) => {
-    if (earns) return sum + getNetAmount(entry)
+    if (isPLCategory) return sum + getNetAmount(entry)
     return entry.type === "transfer" ? sum : sum + entry.amount
   }, 0)
   return Math.max(0, total)

@@ -85,7 +85,8 @@ interface LoanReminderItem {
   interestPeriod: "monthly" | "annual"
   startDate: string
   dueDate: string | null
-  reason: "overdue" | "due_today" | "scheduled_date" | "monthly_day" | "due_soon"
+  reason:
+    "overdue" | "due_today" | "scheduled_date" | "monthly_day" | "due_soon"
   agreementExcerpt: string | null
 }
 
@@ -178,10 +179,84 @@ function esc(value: string): string {
  * trust. Table cells with percentage widths, which is the one layout every
  * mail client draws correctly.
  */
+function constantTimeEqual(a: string, b: string): boolean {
+  const enc = new TextEncoder()
+  const aBytes = enc.encode(a)
+  const bBytes = enc.encode(b)
+  const len = Math.max(aBytes.length, bBytes.length)
+  let diff = aBytes.length ^ bBytes.length
+  for (let i = 0; i < len; i++) {
+    diff |= (aBytes[i] ?? 0) ^ (bBytes[i] ?? 0)
+  }
+  return diff === 0 && aBytes.length > 0
+}
+
+function decodeBase64Url(segment: string): string | null {
+  const normalized = segment.replace(/-/g, "+").replace(/_/g, "/")
+  const pad = normalized.length % 4
+  if (pad === 1) return null
+  const padded = pad === 0 ? normalized : normalized + "=".repeat(4 - pad)
+  try {
+    const binary = atob(padded)
+    const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0))
+    return new TextDecoder().decode(bytes)
+  } catch {
+    return null
+  }
+}
+
+function isServiceRoleJwt(token: string): boolean {
+  const parts = token.split(".")
+  if (parts.length !== 3 || parts.some((part) => part.length === 0)) {
+    return false
+  }
+  const decoded = decodeBase64Url(parts[1])
+  if (!decoded) return false
+  try {
+    const payload = JSON.parse(decoded) as Record<string, unknown>
+    return (
+      typeof payload === "object" &&
+      payload !== null &&
+      payload.role === "service_role"
+    )
+  } catch {
+    return false
+  }
+}
+
+function isServiceRoleAuthorized(
+  req: Request,
+  serviceRoleKey: string
+): boolean {
+  const authHeader = req.headers.get("Authorization") ?? ""
+  const match = /^Bearer\s+(.+)$/i.exec(authHeader.trim())
+  const token = match?.[1]?.trim() ?? ""
+  if (!token) return false
+  if (serviceRoleKey && constantTimeEqual(token, serviceRoleKey)) {
+    return true
+  }
+  // Supabase Edge Gateway verifies JWT signatures when verify_jwt is enabled,
+  // so checking role === "service_role" blocks anon and authenticated user JWTs.
+  return isServiceRoleJwt(token)
+}
+
+function emailDomain(email: string): string {
+  const at = email.lastIndexOf("@")
+  return at >= 0 && at < email.length - 1 ? email.slice(at + 1) : "unknown"
+}
+
+interface DeliveryFailure {
+  domain: string
+  status: number | "network_error"
+}
+
 function bar(priorPercent: number, addedPercent: number): string {
-  const prior = Math.max(0, Math.min(100, Math.round(priorPercent)))
-  const added = Math.max(0, Math.min(100 - prior, Math.round(addedPercent)))
-  const rest = 100 - prior - added
+  let prior = Math.max(0, Math.min(100, Math.round(priorPercent)))
+  const added = Math.max(0, Math.min(100, Math.round(addedPercent)))
+  if (added > 0 && prior + added > 100) {
+    prior = Math.max(0, 100 - added)
+  }
+  const rest = Math.max(0, 100 - prior - added)
 
   const segments = [
     { width: prior, colour: INK },
@@ -566,7 +641,7 @@ function loanReminderEmail(row: LoanReminderRow) {
     overdueCount > 0
       ? `${overdueCount} overdue ${overdueCount === 1 ? "agreement needs" : "agreements need"} attention.`
       : count === 1
-        ? `Reminder for ${row.items[0].counterparty}.`
+        ? `Reminder for ${esc(row.items[0].counterparty)}.`
         : `${count} Borrow &amp; Lend reminders today.`
 
   const inner = `
@@ -600,12 +675,15 @@ ${cards}
 }
 
 Deno.serve(async (req) => {
+  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""
+  if (!isServiceRoleAuthorized(req, serviceRoleKey)) {
+    return json({ error: "Forbidden" }, 403)
+  }
+
   const kindParam = new URL(req.url).searchParams.get("kind")
   const body = await req.json().catch(() => ({}))
   const kind = (kindParam ?? body?.kind ?? "weekly") as
-    | "weekly"
-    | "monthly"
-    | "loans"
+    "weekly" | "monthly" | "loans"
   // Renders and returns one email without sending anything, for checking how
   // it looks before it goes to real inboxes.
   const preview = Boolean(body?.preview)
@@ -614,10 +692,7 @@ Deno.serve(async (req) => {
     return json({ error: "kind must be weekly, monthly, or loans" }, 400)
   }
 
-  const admin = createClient(
-    Deno.env.get("SUPABASE_URL")!,
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
-  )
+  const admin = createClient(Deno.env.get("SUPABASE_URL")!, serviceRoleKey)
 
   const resendKey = Deno.env.get("RESEND_API_KEY")
   const from = Deno.env.get("MESSAGES_FROM") ?? "Artha <noreply@0xr8n.me>"
@@ -648,7 +723,7 @@ Deno.serve(async (req) => {
     }
 
     let sent = 0
-    const failures: string[] = []
+    const failures: DeliveryFailure[] = []
     const remindedLoanIds: string[] = []
 
     for (const row of rows) {
@@ -666,10 +741,24 @@ Deno.serve(async (req) => {
           sent += 1
           remindedLoanIds.push(...row.loan_ids)
         } else {
-          failures.push(`${row.email}: ${await res.text()}`)
+          console.error(
+            `send-notification-emails[loans]: delivery failed for user ${row.user_id} (status ${res.status}):`,
+            await res.text()
+          )
+          failures.push({
+            domain: emailDomain(row.email),
+            status: res.status,
+          })
         }
       } catch (cause) {
-        failures.push(`${row.email}: ${String(cause)}`)
+        console.error(
+          `send-notification-emails[loans]: delivery threw for user ${row.user_id}:`,
+          cause
+        )
+        failures.push({
+          domain: emailDomain(row.email),
+          status: "network_error",
+        })
       }
     }
 
@@ -677,7 +766,13 @@ Deno.serve(async (req) => {
       await admin.rpc("mark_loans_reminded", { target_ids: remindedLoanIds })
     }
 
-    return json({ kind, recipients: rows.length, sent, failures })
+    return json({
+      kind,
+      recipients: rows.length,
+      sent,
+      failedCount: failures.length,
+      failures,
+    })
   }
 
   const { data, error } = await admin.rpc("notification_digest", { kind })
@@ -707,7 +802,7 @@ Deno.serve(async (req) => {
   }
 
   let sent = 0
-  const failures: string[] = []
+  const failures: DeliveryFailure[] = []
 
   for (const row of rows) {
     const { subject, html } = build(row)
@@ -720,12 +815,35 @@ Deno.serve(async (req) => {
         },
         body: JSON.stringify({ from, to: [row.email], subject, html }),
       })
-      if (res.ok) sent += 1
-      else failures.push(`${row.email}: ${await res.text()}`)
+      if (res.ok) {
+        sent += 1
+      } else {
+        console.error(
+          `send-notification-emails[${kind}]: delivery failed for user ${row.user_id} (status ${res.status}):`,
+          await res.text()
+        )
+        failures.push({
+          domain: emailDomain(row.email),
+          status: res.status,
+        })
+      }
     } catch (cause) {
-      failures.push(`${row.email}: ${String(cause)}`)
+      console.error(
+        `send-notification-emails[${kind}]: delivery threw for user ${row.user_id}:`,
+        cause
+      )
+      failures.push({
+        domain: emailDomain(row.email),
+        status: "network_error",
+      })
     }
   }
 
-  return json({ kind, recipients: rows.length, sent, failures })
+  return json({
+    kind,
+    recipients: rows.length,
+    sent,
+    failedCount: failures.length,
+    failures,
+  })
 })

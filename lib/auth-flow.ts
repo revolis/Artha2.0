@@ -7,7 +7,12 @@
 // exactly this swap.
 
 import { clearAllData } from "@/lib/data/clear"
-import { createClient } from "@/lib/supabase/client"
+import { createClient, registerAuthReset } from "@/lib/supabase/client"
+import { patchSettingsCache } from "@/lib/use-settings"
+
+if (typeof window !== "undefined") {
+  registerAuthReset(clearAllData)
+}
 
 /** How long before "Resend code" becomes available again. */
 export const RESEND_SECONDS = 30
@@ -98,10 +103,13 @@ export async function setPassword(password: string): Promise<void> {
   // The account now has a password, whatever it was created with.
   const { data } = await supabase.auth.getUser()
   if (data.user) {
-    await supabase
+    const { error: settingsError } = await supabase
       .from("settings")
       .update({ has_password: true })
       .eq("user_id", data.user.id)
+    if (!settingsError) {
+      patchSettingsCache({ hasPassword: true })
+    }
   }
 }
 

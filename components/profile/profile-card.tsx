@@ -10,28 +10,41 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
+import { externalHref } from "@/lib/links"
 import type { UserProfile } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
 function SocialButton({ platform, url }: { platform: string; url: string }) {
   const label = socialLabel(platform)
+  const href = externalHref(url)
 
   return (
     <Tooltip>
       <TooltipTrigger
         render={
-          <a
-            href={url || "#"}
-            target={url ? "_blank" : undefined}
-            rel={url ? "noreferrer" : undefined}
-            aria-label={label}
-            className="group flex size-8 items-center justify-center rounded-lg bg-secondary/60 text-secondary-foreground/70 transition-all duration-300 ease-out hover:-translate-y-0.5 hover:bg-secondary hover:text-foreground"
-          />
+          href ? (
+            <a
+              href={href}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={label}
+              className="group flex size-8 items-center justify-center rounded-lg bg-secondary/60 text-secondary-foreground/70 transition-all duration-300 ease-out hover:-translate-y-0.5 hover:bg-secondary hover:text-foreground"
+            />
+          ) : (
+            <span
+              aria-label={label}
+              className="flex size-8 items-center justify-center rounded-lg bg-secondary/60 text-secondary-foreground/50"
+            />
+          )
         }
       >
         <SocialIcon
           platform={platform}
-          className="size-4 transition-transform duration-300 ease-out group-hover:scale-110"
+          className={cn(
+            "size-4",
+            href &&
+              "transition-transform duration-300 ease-out group-hover:scale-110"
+          )}
         />
       </TooltipTrigger>
       <TooltipContent side="bottom">{label}</TooltipContent>

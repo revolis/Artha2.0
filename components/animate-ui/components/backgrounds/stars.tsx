@@ -5,6 +5,7 @@ import {
   type HTMLMotionProps,
   motion,
   useMotionValue,
+  useReducedMotion,
   useSpring,
   type SpringOptions,
   type Transition,
@@ -38,6 +39,7 @@ function StarLayer({
   ...props
 }: StarLayerProps) {
   const [boxShadow, setBoxShadow] = React.useState<string>("")
+  const prefersReducedMotion = useReducedMotion()
 
   React.useEffect(() => {
     setBoxShadow(generateStars(count, starColor))
@@ -46,8 +48,8 @@ function StarLayer({
   return (
     <motion.div
       data-slot="star-layer"
-      animate={{ y: [0, -2000] }}
-      transition={transition}
+      animate={prefersReducedMotion ? { y: 0 } : { y: [0, -2000] }}
+      transition={prefersReducedMotion ? { duration: 0 } : transition}
       className={cn("absolute top-0 left-0 h-[2000px] w-full", className)}
       {...props}
     >
@@ -92,6 +94,7 @@ function StarsBackground({
   density = 1,
   ...props
 }: StarsBackgroundProps) {
+  const prefersReducedMotion = useReducedMotion()
   const offsetX = useMotionValue(1)
   const offsetY = useMotionValue(1)
 
@@ -100,6 +103,9 @@ function StarsBackground({
 
   const handleMouseMove = React.useCallback(
     (e: React.MouseEvent<HTMLDivElement, MouseEvent>) => {
+      if (prefersReducedMotion) {
+        return
+      }
       const centerX = window.innerWidth / 2
       const centerY = window.innerHeight / 2
       const newOffsetX = -(e.clientX - centerX) * factor
@@ -107,7 +113,7 @@ function StarsBackground({
       offsetX.set(newOffsetX)
       offsetY.set(newOffsetY)
     },
-    [offsetX, offsetY, factor]
+    [offsetX, offsetY, factor, prefersReducedMotion]
   )
 
   return (
@@ -120,7 +126,7 @@ function StarsBackground({
       {...props}
     >
       <motion.div
-        style={{ x: springX, y: springY }}
+        style={prefersReducedMotion ? undefined : { x: springX, y: springY }}
         className={cn({ "pointer-events-none": !pointerEvents })}
       >
         <StarLayer

@@ -4,7 +4,7 @@
 import { entryTypeLabels } from "@/components/entries/entry-form-dialog"
 import { getNetAmount } from "@/lib/mock-data"
 import { SITE } from "@/lib/site"
-import type { Entry, Source } from "@/lib/types"
+import type { Currency, Entry, Source } from "@/lib/types"
 
 export interface ReportTotals {
   income: number
@@ -125,8 +125,14 @@ function formatStamp(date: Date): string {
 // --- CSV -------------------------------------------------------------------
 
 function csvCell(value: string | number): string {
-  const text = String(value)
-  return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
+  const raw = String(value)
+  // Neutralize CSV formula injection on text cells while keeping plain numbers
+  // (including negative net effects) numeric so spreadsheet SUM formulas work.
+  const isNumeric =
+    (typeof value === "number" && Number.isFinite(value)) ||
+    /^-?\d+(\.\d+)?$/.test(raw)
+  const text = !isNumeric && /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
 }
 
 // A short metadata preamble carries the branding a CSV can't show as a logo.
@@ -199,7 +205,8 @@ export function buildPrintHTML(
   meta: ReportMeta,
   rows: ReportRow[],
   logoDataUrl: string | null,
-  formatAmount: (amount: number) => string
+  formatAmount: (amount: number) => string,
+  currencyLabel: Currency = "USD"
 ): string {
   const summary = [
     ["Total Income", formatAmount(meta.totals.income)],
@@ -214,9 +221,15 @@ export function buildPrintHTML(
     )
     .join("")
 
+  const columnLabel = (column: (typeof COLUMNS)[number]) => {
+    if (column.key === "amount") return `Amount (${currencyLabel})`
+    if (column.key === "netEffect") return `Net Effect (${currencyLabel})`
+    return column.label
+  }
+
   const head = COLUMNS.map(
     (column) =>
-      `<th class="${column.numeric ? "num" : ""}">${escapeHtml(column.label)}</th>`
+      `<th class="${column.numeric ? "num" : ""}">${escapeHtml(columnLabel(column))}</th>`
   ).join("")
 
   const body = rows
@@ -239,7 +252,7 @@ export function buildPrintHTML(
     .join("")
 
   const logo = logoDataUrl
-    ? `<img class="logo" src="${logoDataUrl}" alt="" />`
+    ? `<img class="logo" src="${escapeHtml(logoDataUrl)}" alt="" />`
     : ""
 
   return `<!doctype html>
@@ -298,7 +311,7 @@ export function buildPrintHTML(
   <div class="meta">
     <div><span>Generated:</span> ${escapeHtml(formatStamp(meta.generatedAt))}</div>
     <div><span>Entries:</span> ${meta.entryCount}</div>
-    <div><span>Currency:</span> USD</div>
+    <div><span>Currency:</span> ${escapeHtml(currencyLabel)}</div>
   </div>
 
   <div class="stats">${summary}</div>

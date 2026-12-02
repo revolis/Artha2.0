@@ -12,6 +12,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useState,
 } from "react"
@@ -604,6 +605,9 @@ const TimeSeriesChartCore = memo(function TimeSeriesChartCore({
     ]
   )
 
+  const rawClipInstanceId = useId()
+  const resolvedClipPathId = `${clipPathId}-${rawClipInstanceId.replace(/[^a-zA-Z0-9_-]/g, "")}`
+
   const useClipReveal =
     !staticPreview &&
     renderData.length > 1 &&
@@ -612,6 +616,10 @@ const TimeSeriesChartCore = memo(function TimeSeriesChartCore({
   const isRevealAnimating = chartPhase === "revealing"
   const isRevealConcealing =
     chartPhase === "exitingReady" && animationDuration > 0
+  const isClipAnimating =
+    useClipReveal && (isRevealAnimating || isRevealConcealing)
+  const isClipActive =
+    isClipAnimating || (xDomain != null && innerWidth > 0 && innerHeight > 0)
 
   const effectiveEnterTransition: Transition =
     enterTransition ??
@@ -659,10 +667,10 @@ const TimeSeriesChartCore = memo(function TimeSeriesChartCore({
         <svg aria-hidden="true" height={height} width={width}>
           <defs>
             {defsChildren}
-            {useClipReveal ? (
+            {isClipActive ? (
               <ChartRevealClip
-                animating={isRevealAnimating || isRevealConcealing}
-                clipPathId={clipPathId}
+                animating={isClipAnimating}
+                clipPathId={resolvedClipPathId}
                 enterTransition={effectiveEnterTransition}
                 height={innerHeight + 20}
                 mode={isRevealConcealing ? "conceal" : "reveal"}
@@ -693,11 +701,13 @@ const TimeSeriesChartCore = memo(function TimeSeriesChartCore({
 
             {clipExcludedChildren}
             {underlayChildren}
-            {useClipReveal ? (
-              <g clipPath={`url(#${clipPathId})`}>{preOverlayChildren}</g>
-            ) : (
-              preOverlayChildren
-            )}
+            <g
+              clipPath={
+                isClipActive ? `url(#${resolvedClipPathId})` : undefined
+              }
+            >
+              {preOverlayChildren}
+            </g>
             {postOverlayChildren}
           </g>
         </svg>

@@ -59,6 +59,7 @@ Deno.serve(async (req) => {
   const topic = String(payload.topic ?? "").slice(0, 40)
   const replyTo = String(payload.replyTo ?? "")
     .trim()
+    .toLowerCase()
     .slice(0, 200)
   const subject = String(payload.subject ?? "").slice(0, 200)
   const body = String(payload.body ?? "")
@@ -129,7 +130,10 @@ Deno.serve(async (req) => {
     .select("id")
     .single()
 
-  if (saveError) return json({ error: saveError.message }, 500)
+  if (saveError) {
+    console.error("send-message: failed to save message:", saveError)
+    return json({ error: "Could not save your message. Try again later." }, 500)
+  }
 
   // Everything past here is a bonus. The message is already safe.
   const resendKey = Deno.env.get("RESEND_API_KEY")
@@ -162,10 +166,23 @@ ${subject ? `<p style="margin:0 0 12px"><strong>${escapeHtml(subject)}</strong><
     })
 
     if (!res.ok) {
-      return json({ saved: true, emailed: false, detail: await res.text() })
+      console.error(
+        `send-message: Resend delivery failed (status ${res.status}):`,
+        await res.text()
+      )
+      return json({
+        saved: true,
+        emailed: false,
+        detail: "Email delivery failed; your message was saved.",
+      })
     }
   } catch (cause) {
-    return json({ saved: true, emailed: false, detail: String(cause) })
+    console.error("send-message: Resend request threw:", cause)
+    return json({
+      saved: true,
+      emailed: false,
+      detail: "Email delivery failed; your message was saved.",
+    })
   }
 
   await admin
